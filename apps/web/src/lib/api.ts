@@ -1,0 +1,92 @@
+// Client for the engine's read-only JSON API (apps/engine/src/api.ts).
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8787";
+
+export type MarketRow = {
+  spec_hash: string;
+  market_id: string;
+  market_pda: string;
+  status: "planned" | "created" | "resolving" | "resolved" | "held" | "failed";
+  outcome: "YES" | "NO" | null;
+  window_start: string;
+  window_end: string;
+  trading_end: string;
+  resolve_after: string;
+  title: string;
+  line: string;
+  p0: string;
+  seed: { usdc: number; costToRigUsd?: number; sTotal?: number };
+  create_sig: string | null;
+  resolve_sig: string | null;
+  evidence_hash: string | null;
+  template: string;
+};
+
+export type MarketDetail = MarketRow & {
+  spec: Record<string, unknown> & { title: string; resolve: { op: string; line: number; tie: string; fallback: string } };
+  pricing: Record<string, unknown> | null;
+  evidence: {
+    count?: number;
+    counted?: { slot: number; signature: string; mint: string; quote: string; mayhem: boolean | null }[];
+    excluded?: { slot: number; signature: string; mint: string; quote: string; reason: string }[];
+    txKinds?: Record<string, number>;
+    signaturesScanned?: number;
+    outcome?: string;
+  } | null;
+  note: string | null;
+};
+
+export type Pulse = {
+  window: { start: string; end: string };
+  count: number;
+  market: { spec_hash: string; market_pda: string; line: string; title: string } | null;
+  recent: { mint: string; block_time: string; signature: string; quote: string; is_mayhem: boolean | null; name: string | null; symbol: string | null; image_url: string | null; market_cap: number | null }[];
+};
+
+export type HourlyPoint = { hour: string; count: number };
+
+export async function getJson<T>(path: string): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, { cache: "no-store" });
+  if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+export const solscanTx = (sig: string, cluster?: "devnet") => `https://solscan.io/tx/${sig}${cluster ? `?cluster=${cluster}` : ""}`;
+export const solscanAccount = (a: string, cluster?: "devnet") => `https://solscan.io/account/${a}${cluster ? `?cluster=${cluster}` : ""}`;
+export const shortKey = (k: string) => `${k.slice(0, 4)}…${k.slice(-4)}`;
+
+// ---- board (apps/engine/src/board/board.ts) ----
+export type Outcome = { key: string; label: string; line?: number; yes: number; open: number | null; primary?: boolean };
+export type ChartPoint = { t: string; p: number };
+export type BoardMarket = {
+  id: string;
+  family: "pulse" | "duel";
+  category: "Graduations" | "Duels";
+  title: string;
+  subtitle: string;
+  status: "upcoming" | "live" | "closed" | "resolved";
+  listing: "onchain" | "preview";
+  onchain: { pda: string; specHash: string; outcome: "YES" | "NO" | null } | null;
+  window: { start: string; end: string };
+  tradingEnd: string;
+  outcomes: Outcome[];
+  stat: { label: string; value: string };
+  icons: string[];
+  seedUsdc: number | null;
+};
+export type PulseDetail = {
+  kind: "pulse";
+  count: number;
+  universe: string;
+  model: { eWin: number; mHat: number; mu: number; sd: number; line: number; p0: number; daysUsed: number; quartiles: [number, number, number]; nObs: number; eObs: number; cv: number; warnings: string[]; pricedAt: string };
+  costToRigUsd: number;
+  chart: ChartPoint[];
+  graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
+};
+export type DuelLeg = { symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null; phoenix: string | null };
+export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string };
+export type BoardDetail = BoardMarket & { detail: PulseDetail | DuelDetail };
+
+export const pct = (p: number) => (p < 0.005 ? "<1%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
+export const cents = (p: number) => `${Math.min(99, Math.max(1, Math.round(p * 100)))}¢`;
+export const usdCompact = (n: number | null | undefined) =>
+  n == null ? "–" : n >= 1e9 ? `$${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : `$${n.toFixed(0)}`;

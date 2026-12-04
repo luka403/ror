@@ -1,0 +1,390 @@
+// The board: every market the product would list right now, priced by the same models the
+// generator uses. A board market is either ON-CHAIN (a pm-AMM market exists: its line is frozen
+// in the spec) or a PREVIEW (what the generator will list once it can pay devnet rent). Previews
+// are clearly labelled and not tradable; their numbers are the real model output, not mock data.
+//
+// Families:
+//   pulse  M1 Graduation Pulse, 1h and 6h windows, with a strike ladder (quartile rungs).
+//          Live windows show P(final count > line | count so far): the rest of the window is
+//          NegBin with the model's mean and over-dispersion scaled to the time left.
+//   duel   M3 Hedgeable Duel on the allowlist (4h blocks). Live P = Φ(d / σ√τ) from our own
+//          recorded spot samples (display only; resolution uses signed Pyth updates).
+import { sql } from "../db/client.ts";
+import { UNIVERSES, universeFilter, windowCount, type M1Universe } from "../m1/counts.ts";
+import { priceM1, type M1Price } from "../m1/model.ts";
+import { NegBin } from "../m1/negbin.ts";
+import { COST_PER_GRADUATION_USD } from "../m1/spec.ts";
+import { fetchTokens, type DexToken } from "./dexscreener.ts";
+
+const MIN = 60_000;
+const HOUR = 60 * MIN;
+const CREATE_LEAD = Number(process.env.M1_CREATE_LEAD_MIN ?? 10) * MIN;
+const SEED_CAP = Number(process.env.M1_SEED_CAP_USDC ?? 250);
+const UNIVERSE_NAME = process.env.M1_UNIVERSE ?? "sol_usdc";
+const universe: M1Universe = UNIVERSES[UNIVERSE_NAME]!;
+
+// ---------------------------------------------------------------- types
+
+export type Outcome = { key: string; label: string; line?: number; yes: number; open: number | null; primary?: boolean };
+export type ChartPoint = { t: string; p: number };
+export type BoardMarket = {
+  id: string;
+  family: "pulse" | "duel";
+  category: "Graduations" | "Duels";
+  title: string;
+  subtitle: string;
+  status: "upcoming" | "live" | "closed" | "resolved";
+  listing: "onchain" | "preview";
+  onchain: { pda: string; specHash: string; outcome: "YES" | "NO" | null } | null;
+  window: { start: string; end: string };
+  tradingEnd: string;
+  outcomes: Outcome[];
+  stat: { label: string; value: string };
+  icons: string[];
+  seedUsdc: number | null;
+};
+
+export type PulseDetail = {
+  kind: "pulse";
+  count: number;
+  universe: string;
+  model: Pick<M1Price, "eWin" | "mHat" | "mu" | "sd" | "line" | "p0" | "daysUsed" | "quartiles" | "nObs" | "eObs" | "cv" | "warnings"> & {
+    pricedAt: string;
+  };
+  costToRigUsd: number;
+  chart: ChartPoint[];
+  graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
+};
+export type DuelLeg = { symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null; phoenix: string | null };
+export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string };
+export type BoardDetail = BoardMarket & { detail: PulseDetail | DuelDetail };
+
+// ---------------------------------------------------------------- small helpers
+
+const iso = (t: number) => new Date(t).toISOString();
+const idStamp = (t: number) => iso(t).slice(0, 13).replace(/[-T]/g, ""); // 2026120412
+const fromStamp = (s: string) => Date.parse(`${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}T${s.slice(8, 10)}:00:00Z`);
+const hhmm = (t: number) => iso(t).slice(11, 16);
+
+function normCdf(x: number) {
+  // Abramowitz–Stegun 7.1.26
+  const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(x * x) / 2);
+  return x >= 0 ? (1 + y) / 2 : (1 - y) / 2;
+}
+
+const cache = new Map<string, { at: number; ttl: number; v: Promise<unknown> }>();
+function memo<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < hit.ttl) return hit.v as Promise<T>;
+  const v = fn();
+  cache.set(key, { at: Date.now(), ttl: ttlMs, v });
+  v.catch(() => cache.delete(key));
+  return v;
+}
+
+// ---------------------------------------------------------------- pulse (M1)
+
+/** Model as the generator would have priced it: at creation time for started windows (frozen). */
+function pulseModel(start: number, end: number, now: number) {
+  const createdAt = start - CREATE_LEAD;
+  if (now >= createdAt) return memo(`m1:${start}:${end}`, 6 * HOUR, () => priceM1({ start: new Date(start), end: new Date(end), now: new Date(createdAt), universe }));
+  return memo(`m1u:${start}:${end}`, MIN, () => priceM1({ start: new Date(start), end: new Date(end), now: new Date(now), universe }));
+}
+
+/** P(final > line) given `count` so far and `frac` of the window left. */
+export function probOver(model: { mu: number; variance: number }, line: number, count: number, frac: number) {
+  const need = Math.floor(line - count); // final > line  ⇔  rest ≥ need + 1  ⇔  rest > need
+  if (need < 0) return 1;
+  const muR = model.mu * frac;
+  if (frac <= 0 || muR < 1e-6) return 0;
+  const k = Math.max(1e-6, (model.variance - model.mu) / (model.mu * model.mu));
+  return 1 - new NegBin(muR, muR + muR * muR * k).cdf(need);
+}
+
+async function onchainFor(start: number, end: number) {
+  const [row] = await sql<{ spec_hash: string; market_pda: string; status: string; outcome: "YES" | "NO" | null; line: string; seed: number | null }[]>`
+    select spec_hash, market_pda, status, outcome, spec->'resolve'->>'line' as line, (spec->'seed'->>'usdc')::float as seed
+    from markets
+    where template = 'count_events' and window_start = ${new Date(start)} and window_end = ${new Date(end)}
+      and status in ('created', 'resolving', 'resolved')
+    order by status = 'resolved' desc limit 1`;
+  return row ?? null;
+}
+
+async function gradTimes(start: number, end: number) {
+  return sql<{ mint: string; block_time: Date; signature: string; is_mayhem: boolean | null; symbol: string | null; image_url: string | null }[]>`
+    select g.mint, g.block_time, g.signature, g.is_mayhem, coalesce(m.symbol, c.symbol) as symbol, m.image_url
+    from graduations g
+    left join token_meta m using (mint)
+    left join pp_creates c using (mint)
+    where g.block_time >= ${new Date(start)} and g.block_time < ${new Date(end)} and ${universeFilter(universe)}
+    order by g.block_time`;
+}
+
+async function pulse(hours: 1 | 6, start: number, now: number, withDetail: boolean): Promise<BoardDetail> {
+  const end = start + hours * HOUR;
+  const [model, chain] = await Promise.all([pulseModel(start, end, now), onchainFor(start, end)]);
+  const frozenLine = chain ? Number(chain.line) : model.line;
+  const lines = [...new Set([model.quartiles[0] + 0.5, frozenLine, model.quartiles[2] + 0.5])].sort((a, b) => a - b);
+  const started = now >= start;
+  const count = started ? await windowCount(new Date(start), new Date(Math.min(now, end)), universe) : 0;
+  const frac = started ? Math.max(0, (end - Math.min(now, end)) / (end - start)) : 1;
+  const status: BoardMarket["status"] = chain?.outcome ? "resolved" : now >= end ? "closed" : started ? "live" : "upcoming";
+
+  const outcomes: Outcome[] = lines.map((line) => ({
+    key: `over-${line}`,
+    label: `Above ${line}`,
+    line,
+    yes: status === "upcoming" ? probOver(model, line, 0, 1) : probOver(model, line, count, frac),
+    open: probOver(model, line, 0, 1),
+    primary: line === frozenLine,
+  }));
+  // Primary outcome (the listed line) first.
+  outcomes.sort((a, b) => Number(b.line === frozenLine) - Number(a.line === frozenLine));
+
+  const label = hours === 1 ? `${hhmm(start)}–${hhmm(end)} UTC` : `${hhmm(start)}–${hhmm(end)} UTC (6h)`;
+  const market: BoardMarket = {
+    id: `pulse-${hours}h-${idStamp(start)}`,
+    family: "pulse",
+    category: "Graduations",
+    title: `How many pump.fun coins graduate ${label}?`,
+    subtitle: `Graduations to PumpSwap, ${universe.quoteMints.join("/")} quote${universe.excludeMayhem ? ", mayhem excluded" : ""} · ${iso(start).slice(0, 10)}`,
+    status,
+    listing: chain ? "onchain" : "preview",
+    onchain: chain ? { pda: chain.market_pda, specHash: chain.spec_hash, outcome: chain.outcome } : null,
+    window: { start: iso(start), end: iso(end) },
+    tradingEnd: iso(end),
+    outcomes,
+    stat: started ? { label: now >= end ? "Final count" : "So far", value: String(count) } : { label: "Expected", value: model.mu.toFixed(1) },
+    icons: [],
+    seedUsdc: chain?.seed ?? Math.max(10, Math.round(Math.min(SEED_CAP, 0.2 * COST_PER_GRADUATION_USD * model.sd))),
+  };
+  if (!withDetail) return market as BoardDetail;
+
+  const grads = started ? await gradTimes(start, Math.min(now, end)) : [];
+  const chart: ChartPoint[] = [];
+  if (started) {
+    const step = hours === 1 ? MIN : 5 * MIN;
+    let i = 0;
+    for (let t = start; t <= Math.min(now, end); t += step) {
+      while (i < grads.length && grads[i]!.block_time.getTime() < t) i++;
+      chart.push({ t: iso(t), p: probOver(model, frozenLine, i, (end - t) / (end - start)) });
+    }
+    chart.push({ t: iso(Math.min(now, end)), p: outcomes[0]!.yes });
+  }
+  return {
+    ...market,
+    detail: {
+      kind: "pulse",
+      count,
+      universe: UNIVERSE_NAME,
+      model: {
+        eWin: model.eWin, mHat: model.mHat, mu: model.mu, sd: model.sd, line: frozenLine, p0: probOver(model, frozenLine, 0, 1),
+        daysUsed: model.daysUsed, quartiles: model.quartiles, nObs: model.nObs, eObs: model.eObs, cv: model.cv, warnings: model.warnings,
+        pricedAt: iso(Math.min(now, start - CREATE_LEAD)),
+      },
+      costToRigUsd: COST_PER_GRADUATION_USD,
+      chart,
+      graduations: grads
+        .slice(-60)
+        .reverse()
+        .map((g) => ({ mint: g.mint, t: g.block_time.toISOString(), signature: g.signature, symbol: g.symbol, image: g.image_url, mayhem: g.is_mayhem })),
+    },
+  };
+}
+
+// ---------------------------------------------------------------- duel (M3)
+
+export const ALLOWLIST = [
+  { symbol: "FARTCOIN", mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", phoenix: "FARTCOIN" },
+  { symbol: "PUMP", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", phoenix: "PUMP" },
+  { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", phoenix: "kBONK" },
+  { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", phoenix: null },
+  { symbol: "POPCAT", mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", phoenix: null },
+  { symbol: "PENGU", mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", phoenix: null },
+] as const;
+const DUELS: [string, string][] = [
+  ["FARTCOIN", "PUMP"],
+  ["FARTCOIN", "BONK"],
+  ["PUMP", "BONK"],
+];
+const DUEL_HOURS = 4;
+const DUEL_END_TWAP = 20 * MIN; // trading stops at T − W (PLAN §4 M3)
+const DEFAULT_SIGMA = 0.016; // ln-ratio σ per √hour until we have recorded history
+
+async function priceAt(mint: string, t: number, toleranceMs: number) {
+  const [r] = await sql<{ price_usd: number; ts: Date }[]>`
+    select price_usd, ts from price_samples where mint = ${mint} and ts >= ${new Date(t)} and ts < ${new Date(t + toleranceMs)} order by ts limit 1`;
+  return r?.price_usd ?? null;
+}
+
+async function series(mint: string, from: number, to: number) {
+  return sql<{ ts: Date; price_usd: number }[]>`
+    select ts, price_usd from price_samples where mint = ${mint} and ts >= ${new Date(from)} and ts < ${new Date(to)} order by ts`;
+}
+
+/** σ of ln(A/B) per √hour from the last 24 h of 5-minute samples. */
+async function pairSigma(a: string, b: string, now: number) {
+  return memo(`sigma:${a}:${b}`, 10 * MIN, async () => {
+    const rows = await sql<{ bucket: Date; pa: number; pb: number }[]>`
+      with s as (
+        select date_bin('5 minutes', ts, timestamp '2000-01-01') as bucket, mint, avg(price_usd) as p
+        from price_samples where mint in (${a}, ${b}) and ts >= ${new Date(now - 24 * HOUR)} group by 1, 2)
+      select x.bucket, x.p as pa, y.p as pb from s x join s y on x.bucket = y.bucket and x.mint = ${a} and y.mint = ${b} order by 1`;
+    if (rows.length < 36) return DEFAULT_SIGMA; // < 3 h of history
+    const r = rows.map((x) => Math.log(x.pa / x.pb));
+    const d = r.slice(1).map((v, i) => v - r[i]!);
+    const mean = d.reduce((s, v) => s + v, 0) / d.length;
+    const sd5 = Math.sqrt(d.reduce((s, v) => s + (v - mean) ** 2, 0) / (d.length - 1));
+    return Math.max(0.004, sd5 * Math.sqrt(12));
+  });
+}
+
+async function duel(aSym: string, bSym: string, start: number, now: number, withDetail: boolean): Promise<BoardDetail> {
+  const A = ALLOWLIST.find((x) => x.symbol === aSym)!;
+  const B = ALLOWLIST.find((x) => x.symbol === bSym)!;
+  const end = start + DUEL_HOURS * HOUR;
+  const tradingEnd = end - DUEL_END_TWAP;
+  const started = now >= start;
+  const [metaA, metaB] = await Promise.all([A, B].map(async (x) => {
+    const [m] = await sql<{ image_url: string | null; price_usd: number | null; market_cap: number | null }[]>`select image_url, price_usd, market_cap from token_meta where mint = ${x.mint}`;
+    return m ?? null;
+  }));
+  const [refA, refB] = started ? await Promise.all([priceAt(A.mint, start, 5 * MIN), priceAt(B.mint, start, 5 * MIN)]) : [null, null];
+  const [curA, curB] = [metaA?.price_usd ?? null, metaB?.price_usd ?? null];
+  const sigma = await pairSigma(A.mint, B.mint, now);
+  const retA = refA && curA ? Math.log(curA / refA) : null;
+  const retB = refB && curB ? Math.log(curB / refB) : null;
+  const leftH = Math.max(0, (end - Math.max(now, start)) / HOUR);
+  const pLive = (d: number, hLeft: number) => (hLeft <= 0 ? (d > 0 ? 1 : 0) : normCdf(d / (sigma * Math.sqrt(hLeft))));
+  const yes = started && retA != null && retB != null ? pLive(retA - retB, leftH) : 0.5;
+  const status: BoardMarket["status"] = now >= end ? "closed" : started ? "live" : "upcoming";
+
+  const market: BoardMarket = {
+    id: `duel-${DUEL_HOURS}h-${A.symbol}-${B.symbol}-${idStamp(start)}`,
+    family: "duel",
+    category: "Duels",
+    title: `${A.symbol} vs ${B.symbol}: who performs better ${hhmm(start)}–${hhmm(end)} UTC?`,
+    subtitle: `Relative return, ${DUEL_HOURS}h · opens at 50% by construction · hedge legs on Phoenix perps`,
+    status,
+    listing: "preview",
+    onchain: null,
+    window: { start: iso(start), end: iso(end) },
+    tradingEnd: iso(tradingEnd),
+    outcomes: [
+      { key: "a", label: A.symbol, yes, open: 0.5, primary: true },
+      { key: "b", label: B.symbol, yes: 1 - yes, open: 0.5 },
+    ],
+    stat:
+      retA != null && retB != null
+        ? { label: "Spread", value: `${((retA - retB) * 100).toFixed(2)} pts` }
+        : { label: "Opens", value: `${hhmm(start)} UTC` },
+    icons: [metaA?.image_url, metaB?.image_url].filter((x): x is string => !!x),
+    seedUsdc: SEED_CAP,
+  };
+  if (!withDetail) return market as BoardDetail;
+
+  const chart: ChartPoint[] = [];
+  if (started && refA && refB) {
+    const [sa, sb] = await Promise.all([series(A.mint, start, Math.min(now, end)), series(B.mint, start, Math.min(now, end))]);
+    let j = 0;
+    for (const x of sa) {
+      while (j + 1 < sb.length && sb[j + 1]!.ts <= x.ts) j++;
+      const y = sb[j];
+      if (!y || Math.abs(y.ts.getTime() - x.ts.getTime()) > 2 * MIN) continue;
+      const t = x.ts.getTime();
+      chart.push({ t: x.ts.toISOString(), p: pLive(Math.log(x.price_usd / refA) - Math.log(y.price_usd / refB), (end - t) / HOUR) });
+    }
+  }
+  const leg = (x: (typeof ALLOWLIST)[number], m: typeof metaA, ref: number | null, ret: number | null): DuelLeg => ({
+    symbol: x.symbol, mint: x.mint, image: m?.image_url ?? null, price: m?.price_usd ?? null, ref, ret, marketCap: m?.market_cap ?? null, phoenix: x.phoenix,
+  });
+  return {
+    ...market,
+    detail: { kind: "duel", legs: [leg(A, metaA, refA, retA), leg(B, metaB, refB, retB)], sigmaPerSqrtH: sigma, chart, refWindow: `${hhmm(start)}–${hhmm(start + 5 * MIN)} UTC` },
+  };
+}
+
+// ---------------------------------------------------------------- board + lookup
+
+export async function board(now = Date.now()): Promise<BoardMarket[]> {
+  return memo("board", 10_000, async () => {
+    const H = Math.floor(now / HOUR) * HOUR;
+    // Current 6h block while it is still open for most of its life, otherwise the next one.
+    const sixNow = Math.floor(now / (6 * HOUR)) * 6 * HOUR;
+    const six = now - sixNow < 3 * HOUR ? sixNow : sixNow + 6 * HOUR;
+    const block = Math.floor(now / (DUEL_HOURS * HOUR)) * DUEL_HOURS * HOUR;
+    const items: Promise<BoardDetail>[] = [pulse(1, H, now, false), pulse(1, H + HOUR, now, false), pulse(6, six, now, false)];
+    for (const [a, b] of DUELS) {
+      // Live block only if we recorded the reference prices at its start.
+      const A = ALLOWLIST.find((x) => x.symbol === a)!;
+      const hasRef = (await priceAt(A.mint, block, 5 * MIN)) != null;
+      items.push(duel(a, b, hasRef && now < block + DUEL_HOURS * HOUR - DUEL_END_TWAP ? block : block + DUEL_HOURS * HOUR, now, false));
+    }
+    const settled = await Promise.allSettled(items);
+    return settled.flatMap((s) => (s.status === "fulfilled" ? [s.value as BoardMarket] : (console.error("board item failed:", s.reason), [])));
+  });
+}
+
+/** Detail by board id, or by the spec hash / PDA of an on-chain market. */
+export async function boardMarket(id: string, now = Date.now()): Promise<BoardDetail | null> {
+  let m = /^pulse-(1|6)h-(\d{10})$/.exec(id);
+  if (!m) {
+    const [row] = await sql<{ window_start: Date; window_end: Date }[]>`
+      select window_start, window_end from markets where spec_hash = ${id} or market_pda = ${id} limit 1`;
+    if (row) {
+      const h = Math.round((row.window_end.getTime() - row.window_start.getTime()) / HOUR);
+      if (h === 1 || h === 6) m = /^pulse-(1|6)h-(\d{10})$/.exec(`pulse-${h}h-${idStamp(row.window_start.getTime())}`);
+    }
+  }
+  if (m) return memo(`d:${m[0]}`, 5_000, () => pulse(Number(m![1]) as 1 | 6, fromStamp(m![2]!), now, true));
+  const d = /^duel-4h-([A-Z]+)-([A-Z]+)-(\d{10})$/.exec(id);
+  if (d && ALLOWLIST.some((x) => x.symbol === d[1]) && ALLOWLIST.some((x) => x.symbol === d[2]))
+    return memo(`d:${id}`, 5_000, () => duel(d[1]!, d[2]!, fromStamp(d[3]!), now, true));
+  return null;
+}
+
+// ---------------------------------------------------------------- background jobs (API process)
+
+async function recordPrices() {
+  const toks = await fetchTokens(ALLOWLIST.map((x) => x.mint));
+  const now = new Date();
+  for (const t of toks.values()) {
+    if (t.priceUsd != null) await sql`insert into price_samples (mint, ts, price_usd, source) values (${t.mint}, ${now}, ${t.priceUsd}, 'dexscreener') on conflict do nothing`;
+    await upsertMeta(t);
+  }
+}
+
+async function upsertMeta(t: DexToken) {
+  await sql`
+    insert into token_meta (mint, symbol, name, image_url, price_usd, liquidity_usd, market_cap, source, updated_at)
+    values (${t.mint}, ${t.symbol}, ${t.name}, ${t.imageUrl}, ${t.priceUsd}, ${t.liquidityUsd}, ${t.marketCap}, 'dexscreener', now())
+    on conflict (mint) do update set symbol = excluded.symbol, name = excluded.name, image_url = coalesce(excluded.image_url, token_meta.image_url),
+      price_usd = excluded.price_usd, liquidity_usd = excluded.liquidity_usd, market_cap = excluded.market_cap, source = excluded.source, updated_at = now()`;
+}
+
+/** Names/logos for the latest graduations (refresh each mint at most every 5 minutes). */
+async function fillGraduationMeta() {
+  const rows = await sql<{ mint: string }[]>`
+    select g.mint from graduations g left join token_meta m using (mint)
+    where m.mint is null or m.updated_at < now() - interval '5 minutes'
+    order by g.block_time desc limit 60`;
+  if (!rows.length) return;
+  const toks = await fetchTokens(rows.map((r) => r.mint));
+  for (const t of toks.values()) await upsertMeta(t);
+  // Mints DexScreener doesn't know yet: remember we tried, so we don't hammer them.
+  for (const { mint } of rows)
+    if (!toks.has(mint))
+      await sql`insert into token_meta (mint, source, updated_at) values (${mint}, 'none', now()) on conflict (mint) do update set updated_at = now()`;
+}
+
+export function startBoardJobs() {
+  const every = (ms: number, name: string, fn: () => Promise<void>) => {
+    const run = () => fn().catch((e) => console.error(`${name}:`, (e as Error).message));
+    run();
+    setInterval(run, ms);
+  };
+  every(30_000, "recordPrices", recordPrices);
+  every(60_000, "fillGraduationMeta", fillGraduationMeta);
+}

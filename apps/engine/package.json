@@ -1,0 +1,28 @@
+{
+  "name": "@ror/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "migrate": "tsx --env-file-if-exists=../../.env src/db/migrate.ts",
+    "backfill": "tsx --env-file-if-exists=../../.env src/backfill.ts",
+    "listen": "tsx --env-file-if-exists=../../.env src/listen.ts",
+    "count-hour": "tsx --env-file-if-exists=../../.env src/countHour.ts",
+    "index": "tsx --env-file-if-exists=../../.env src/backfill.ts --days 7 --follow",
+    "price-m1": "tsx --env-file-if-exists=../../.env src/priceM1.ts",
+    "engine": "tsx --env-file-if-exists=../../.env src/runner.ts",
+    "verify": "tsx --env-file-if-exists=../../.env src/verify.ts",
+    "test": "tsx --test src/**/*.test.ts",
+    "api": "tsx --env-file-if-exists=../../.env src/api.ts"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.2.2",
+    "@pm-amm/sdk": "^0.2.0",
+    "@ror/shared": "workspace:^",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0",
+    "postgres": "^4.2.0"
+  }
+}

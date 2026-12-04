@@ -1,0 +1,19 @@
+{
+  "name": "@ror/spikes",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p .",
+    "pmamm": "tsx --env-file-if-exists=../../.env src/pmammLifecycle.ts",
+    "pow": "tsx --env-file-if-exists=../../.env src/powFaucet.ts"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.2.2",
+    "@pm-amm/sdk": "^0.2.0",
+    "@ror/shared": "workspace:^",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0"
+  }
+}

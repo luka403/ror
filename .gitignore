@@ -8,3 +8,7 @@ target/
 .anchor/
 *.log
 .DS_Store
+# local keypairs (devnet burners, never commit)
+keys/
+*.keypair.json
+data/

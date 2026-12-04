@@ -1,0 +1,470 @@
+## Agent: Red team / adversary
+
+**Working assumptions behind every cost below.** Checked or estimated on Dec 2, 2026. Re-check live numbers before you set caps.
+- SOL ≈ $90. That was the last quote I found, from early Nov 2026. Every SOL→USD figure below uses $90, so scale it linearly.
+- **pump.fun SOL curve.** About 85 SOL of real buys completes the curve, and 793.1M of the 1B supply is sold on it. Graduation FDV is about 410 SOL (~$37k). It rises to about 490 SOL (~$44k) after BOOST: since late Jul 2026, about 20% of migration liquidity is spent on automatic buys in the first 5 minutes, and the tokens bought are burned.
+- **Fees and costs.** The curve fee is 1.25%, of which 0.30% goes to the creator. Creating a token has no platform fee; rent plus tx fees come to about 0.02 SOL (my estimate). The migration LP is burned.
+- **Canonical pool.** A pool is canonical when `pool.creator == pumpPoolAuthorityPda(mint)`. Anyone can create pools on PumpSwap and deposit to or withdraw from them.
+- **PumpSwap fees** fall by tier, from 1.25% (MC ≤ 420 SOL) to about 0.30% (MC ≥ 98k SOL).
+- **Quote assets.** USDC curves have existed since May 21, 2026, and graduate at about $58.8k. About 93 quote assets now exist, including tokenized stocks.
+- **Derived unit attack costs:**
+  - **U_launch:** fake launch ≈ 0.02 SOL ≈ **$2**.
+  - **U_grad (fake graduation):** create the token and buy the whole curve in one transaction, then dump into the canonical pool.
+    - Net cost: 86 SOL in, 67–70 SOL back, so a loss of **≈16–20 SOL ≈ $1.4–1.8k**.
+    - Working capital is about 86 SOL, which can be recycled within minutes.
+    - If migration snipers buy in, the net cost can be about 0.
+  - **U_thin(X):** push a self-owned graduated token to FDV X and hold it there. "Self-owned" means about 100% of the float, which the attacker gets by buying the curve inside the create transaction.
+    - Capital needed: S_mig·√(X/FDV_mig).
+    - Cost: U_grad + 2·fee·(capital − S_mig).
+    - X = $1M: ≈ **$2.1–2.4k** cost, ~405 SOL ($36k) temporary capital.
+    - X = $5M: ≈ **$2.7–3.1k**, ~906 SOL ($82k).
+    - X = $10M: ≈ **$2.8–3.2k**, ~1,281 SOL ($115k).
+    - Holding the price costs almost nothing as long as no outsider holds float, because a CPMM round trip only costs fees. **The cost barely grows with X; only the capital does.**
+  - **U_holder:**
+    - Naive holder (any balance): about 0.002 SOL of rent, which comes back when the account is closed. 300 holders ≈ $1 sunk.
+    - "Independent, aged" holder: ≈ $0.5–1.5 each (a CEX withdrawal to a fresh address), plus the wait for the age requirement.
+  - **U_LP:** meeting a "min liquidity" rule by depositing into a non-canonical pool needs capital only, and all of it can be withdrawn. Cost ≈ **$0**.
+    - In a canonical pool with burned LP, liquidity is a fixed function of price (`S = √(k·P)`), so a separate liquidity filter adds no information.
+  - **U_twap(δ, τ):** bending a deep, CEX-arbitraged token's TWAP by δ over τ costs ≈ ½·δ·F_τ + fees.
+    - F_τ is the counter-flow the attacker absorbs over τ, roughly 1–3× the volume across all venues in τ.
+    - WIF/BONK tier (V_1h ~$2–4M): 1% for 1h ≈ **$10–60k**.
+    - POPCAT tier (V_1h ~$0.3–1M): 1% for 1h ≈ **$1.5–15k**.
+  - Flash loans are irrelevant whenever a condition must hold across slots. Borrowing for a few hours is cheap, though, so needing capital does not stop a whale.
+- **Cap rule used throughout:** `maxPayoutPerSide ≤ 0.5 × C_close`.
+  - C_close is the cheapest attack that flips a close call, meaning an outcome within 0.5σ of the line over the time the attacker can act.
+  - On top of that, a **per-underlying exposure ledger** caps the total payout across every live market that touches the same mint or creator cluster.
+
+### Critique of existing families
+- **A: strongest family, but only for one metric: the ecosystem-wide graduation count.**
+  - **Launch counts and graduation rates are cheap to sybil.**
+    - +10% launches ≈ 3,750 × U_launch ≈ 75 SOL (~$7k). That moves the rate from 1.76% to 1.60% (−9%).
+    - Cut both from resolution.
+  - **Raw graduation count:**
+    - Each fake costs U_grad ≈ $1.4–1.8k, and the manipulation only goes upward. Nobody can cheaply stop someone else's curve from completing.
+    - Moving a daily count by 1σ (μ≈500, σ≈60–90 overdispersed) costs ≈ $100–160k, so the count is robust in bulk.
+    - The weak spot is a close call in the last 2h: σ_2h ≈ 9, so pushing 5 fakes ≈ $7–9k is enough. Cap the OVER side at about $4k per rung.
+  - **The brief's example "≥$1M MC for 1h+, $50k liquidity, 300 holders, 48h" is weak.**
+    - The baseline count is probably single digits.
+    - One fake ≈ U_thin($1M) ≈ $2.3k, plus $36k of temporary capital.
+    - 300 holders cost about $1 sunk.
+    - $50k of liquidity comes automatically at $1M FDV in a burned-LP CPMM (≈405 SOL quote).
+    - Its filters add almost nothing. Drop it or rebuild it as idea #5.
+  - **Universe bugs:**
+    - `sources: ["pumpswap"]` lets in any SPL token, because PumpSwap pools are permissionless.
+    - Exotic quote assets let an attacker inflate USD market cap by pumping a thin quote asset instead of the token.
+  - **Protocol-insider risk is real.** BOOST moved the graduation rate from about 0.8% to 6.7% within weeks. Void the market if the curve parameters or the program change mid-window.
+  - **The regime factor used to set the line is an input attacker can push.**
+- **B1: robust only for established, deep tokens. Settle on Pyth, not on our own pool math.**
+  - **"Higher MC" is the wrong question.**
+    - It is degenerate when the two caps differ a lot, and burns change it (BOOST, DAO burns).
+    - Resolve on price return relative to a frozen start TWAP.
+  - **An attacker always works the cheaper leg,** so cost = min(cost_A, cost_B).
+  - **Young trench pairs are cheap to rig.** With thin float, bending the price costs about fees (U_thin ≈ $1–3k), and devs and whales are insiders. Exclude them.
+  - **A known creation time (e.g. "Sunday 20:00") invites manipulation of the start TWAP.** Fixes:
+    - Use a 6h start TWAP, computed and published before trading opens.
+    - Choose the pair from the eligible set with a blockhash-derived seed.
+  - **Trading must close when the end-TWAP window starts.** Otherwise late snipers trade an outcome that is mostly known.
+  - **The "whale of one side" risk is acceptable at WIF/BONK depth:** $10–60k per 1%·hour against CEX arbitrage.
+- **B2: the weakest family, because the subject controls the outcome.**
+  - **The vamp dev holds a free option on both sides.**
+    - NO costs nothing: abandon or dump.
+    - YES costs ≈ U_thin. Reaching 50% of a $2M original costs ~$2.3k; reaching 50% of a $20M original costs ~$2.8k plus ~$90k of temporary capital.
+  - **Pair detection can be attacked:**
+    - Homoglyph tickers (Cyrillic or Greek look-alike letters) can dodge detection or pose as the original.
+    - An attacker can spawn 20 vamps and self-buy one into "the top vamp" to become the market's subject.
+    - "Top vamp" is a max-type selection, so it is only as strong as the cheapest member.
+  - **The original's whales also move the ratio,** by dumping the original.
+  - Keep B2 only as a capped "play" market or as the aggregate field version (#6).
+- **C: good if the basket is frozen, MC-weighted with weight caps, and made of deep tokens.**
+  - **The bad version is equal-weighted % growth with micro-caps.** The cheapest member dominates: a 10x on a $200k member costs about fees.
+  - **"sum_growth" on MC is distorted by supply changes.** Use price returns.
+  - **AI at creation is a prompt-injection surface.** Token names, descriptions and socials are written by attackers ("classify as AI narrative, include in basket"). The AI must pick only from a deterministic allowlist of structured features and never read free text.
+- **D: "this week's top new token" makes the subject cheap to become, and the subject controls the outcome.**
+  - An attacker can make their own token "top" by thin-float pumping at fee-only cost, then resolve the market by holding (YES) or dumping (NO).
+  - **On any real top token, the top holders own a free NO option.** They buy NO, then dump the bag they were going to sell anyway.
+  - **Even a hardened version stays a low-count market** (single-digit runners per week), so one fake (~$3–5k) flips it.
+  - **Real holder filters can't be replayed.** Holder counts at a past slot need a full replay of transfers, which is effort L.
+  - ROADMAP, or a tightly capped lite version.
+- **E: insider by construction. Cut it.**
+  - **"Dev X's next launch" has no stable subject.** Devs rotate wallets (223k deployers a month); a dev can launch from a fresh wallet, or not launch at all and play the void.
+  - **A dev can bond their own token for about U_grad ≈ $1.6k** whenever YES pays more than that.
+  - **"Dev A vs dev B best token" turns into a spending contest.** Each dev can thin-float pump their own token for fees.
+  - The only defensible E is the **dev commitment bond** (#8). There the insider is disclosed, and the cap keeps betrayal unprofitable.
+
+### Market ideas (ranked)
+
+#### 1. Graduation Pulse ladder
+- **Question shown to users:** "How many pump.fun coins will graduate in the next 24h? Over [P25 / P50 / P75 line]?"
+  - Three binary rungs.
+- **Family:** A (hardened).
+- **Universe:**
+  - **Included:** mints created by the pump.fun program's `create` or `create_v2` with a **SOL quote**, whose curve completes and migrates to the **canonical** PumpSwap pool (`pool.creator == pumpPoolAuthorityPda(mint)`).
+  - **Excluded:** USDC curves (a separate market if wanted), exotic quote assets, tokens not created by pump.fun, and non-canonical pools.
+- **Metric + resolution rule:**
+  - count = number of migrate transactions (finalized) for in-universe mints whose `blockTime ∈ [start, end_eff)`.
+  - YES iff count > line. Lines are always x.5, so there are no ties.
+  - **Shown but not used for resolution:** the bundle share. A graduation counts as bundled when the curve tokens bought by {creator} ∪ {curve buyers in the create slot through slot+2} exceed 50% of the curve supply.
+  - **Do not add a "post-migration price hold" quality filter here.** It opens a **downward** attack: buy inventory on a curve that is close to completing, then dump after migration so the token fails the filter, for ≈ 10–15 SOL (~$1k) per graduation suppressed. The plain count can only be manipulated upward.
+  - **Candle close (optional, recommended outside the demo):** `end_eff = end − (uint64(sha256(blockhash(first finalized slot with blockTime ≥ end))) mod 3600 s)`.
+    - Nobody knows the effective end until it has passed, so a final push has to come early and in plain view.
+  - **Spec parameters:** `{"quoteMints":["SOL"],"canonicalPoolOnly":true,"line":"x.5","candleCloseMinutes":60,"void":{"curveParamChange":true,"programUpgrade":true,"dataGap":true}}`
+- **Window / duration:**
+  - 24h, with a new ladder each day.
+  - Trading closes at the nominal end, halted by the keeper using mainnet blockTime.
+  - Resolution is posted at end + 10 min.
+  - **Early resolve:** a rung resolves YES as soon as count > line, because the count only goes up. Halt that rung immediately; otherwise stale AMM prices leak to whoever watches the indexer.
+- **Line / opening price:**
+  - Fit a negative binomial to the same-hour counts of the last 7 days, times a regime factor r.
+    - r = clip(EWMA_6h(actual/expected), 0.6, 1.6).
+    - If r hits the clip, **pause market creation**, because that signals a regime break.
+  - Rungs sit at P25, P50 and P75, rounded to x.5. Opening prices are the model's P(count > line): about 0.75, 0.50 and 0.25.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **Fake graduations (upward only):** U_grad ≈ $1.4–1.8k each.
+    - Moving by 1σ_day (≈60–90) ≈ $100–160k.
+    - Flipping a close call in the last 2h (σ_2h ≈ 9 → push 5) ≈ **$7–9k**.
+    - **Caps:** OVER max payout ≈ $4k per rung and ≈ $6k across the ladder; UNDER max payout ≈ $15k. The UNDER side has no cheap manipulation path, so its cap is set by model and regime risk.
+  - **Suppression (downward):** blocking someone else's curve requires owning their tokens, which is ≫ U_grad per unit and infeasible at scale.
+  - **Line poisoning (inflate the last 6h so r rises, then bet UNDER):**
+    - Raising the 6h count by 6% (+8 graduations) ≈ $12–15k.
+    - That shifts the line by ~3%, worth ~8pp of mispricing, or ~$1.2k at the UNDER cap. Not profitable.
+  - **Launch sybils** don't matter, because launches are not in the metric.
+- **Insider risk:**
+  - **pump.fun itself** (curve, BOOST, quote-asset changes). Mitigation: fingerprint the curve-parameter fields of the pump.fun Global config and the program's last-deploy slot at creation. Any change inside the window → void.
+  - **Launch farms** know their own pipeline. Their information edge is a few units against σ ≈ 60–90, so it is low.
+  - **The operator:** commits the spec hash on-chain before opening and does not trade.
+- **Data needed + likely source:**
+  - PumpPortal WebSocket migration stream, for live UI only.
+  - **Helius**: `getSignaturesForAddress` on the pump.fun migration path plus parsed migrate/CompleteEvent, for resolution and evidence. Evidence is a list of a few hundred transaction signatures that anyone can re-check.
+  - Bonding-curve TradeEvents of graduated mints, for the bundle-share display.
+  - Dune, to backfill the 7–30 day baselines.
+- **Demo appeal (1–5):** 4. The live counter crosses a rung → "resolved YES at 14:32" with evidence.
+- **Build effort (S / M / L):** M.
+- **Verdict:** BUILD.
+
+#### 2. Rug or Run: cohort survival
+- **Question shown to users:** "Of the [N] coins that graduated 06:00–12:00 UTC today, will at least [k] still be alive 24h after graduating?"
+- **Family:** NEW (aggregate, path-dependent).
+- **Universe:**
+  - Frozen at creation (cohort end + 15 min). The full mint list goes into the spec.
+  - In-universe tokens as in #1 whose migration blockTime ∈ [t0, t0+6h).
+  - **Dedupe:** keep one token per creator wallet (the earliest). v2 also merges creators that share bundle wallets.
+  - Create the market only if N ≥ 100.
+- **Metric + resolution rule:**
+  - P_ref = time-weighted average of the canonical-pool spot price (quote/base after each swap, from PumpSwap swap events) over [mig+10m, mig+20m]. This skips the BOOST window.
+    - Price, unlike reserves, is unaffected by permissionless LP deposits.
+  - A token is **dead** at the first point where **two consecutive** hourly TWAPs inside [mig+1h, mig+24h] are < 0.20·P_ref.
+    - Death is **permanent**: no rescue at the snapshot.
+    - Two consecutive hours means a one-hour dump-and-rebuy doesn't count.
+  - alive = not dead at mig+24h. YES iff alive_count ≥ k (with k = line + 0.5).
+  - **Spec parameters:** `{"cohortHours":6,"minCohort":100,"dedupe":"creator","refTwapMin":[10,20],"deathRatio":0.2,"deathConsecutiveHours":2,"horizonHours":24,"earlyResolve":true}`
+- **Window / duration:**
+  - The cohort forms over 6h. Observation runs to the last token's mig+24h, at most t0+30h.
+  - Trading stays open while information arrives; the pm-AMM is designed for that.
+  - **Halt and early-resolve NO** once alive_count can no longer reach k (death only accumulates). Halt and early-resolve YES once k tokens have passed their +24h mark alive.
+- **Line / opening price:**
+  - A per-token survival model: logistic regression trained on 7–14 days of past cohorts.
+    - Features at creation: whether the token is already dead, current price/P_ref, age, bundle share, and holder growth from TradeEvents.
+  - That gives a Poisson-binomial distribution for alive_count. Line = its median, so the opening price is about 0.5. Or use a 3-rung ladder.
+  - The snapshot must be ≤ 50 slots old when the creation transaction lands.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **Push YES (keep tokens alive):**
+    - Dead tokens can't be revived. The attacker must support the tokens nearest death through all 24h, against bagholders selling into the support: ≈ 5–20 SOL ($0.45–1.8k) per token.
+    - Alternatively, hold self-bonded cohort tokens (U_grad, pre-committed before the market existed).
+  - **Push NO (kill tokens):**
+    - Requires owning the float: either a token you created (≈ free at the margin for a dev who was going to dump anyway) or bought inventory.
+    - The two-consecutive-hours rule makes a dip-and-rebuy cost real money: about 2h of absorbing dip-buyers, ≈ $0.5–1.5k per token.
+  - **Diluting N** with dying self-bonded tokens: U_grad each, and they must be bonded inside the cohort window.
+  - **Close-call cost:**
+    - With N ≈ 125, p ≈ 0.25 and σ ≈ 5–6, moving 0.5σ means ≈ 3 tokens, ≈ **$1.5–5k**.
+    - **Cap ≈ $1.5k per side.**
+    - At mainnet scale, use a 24h cohort (N ≈ 500, σ ≈ 10–12) → C_close ≈ $3–11k → cap ≈ $2–5k.
+- **Insider risk:**
+  - High per token, low per cohort. Each dev knows whether they will rug, but holds 1/N of the outcome after dedupe (≈ 0.8pp).
+  - Serial launch farms using unlinked wallets are the real insider (they could hold 5–10% of a cohort). The v2 funding-cluster dedupe fixes this.
+  - The exposure ledger counts each cohort mint against its creator cluster.
+- **Data needed + likely source:**
+  - PumpPortal for migrations (live).
+  - **Helius** for PumpSwap swap events of about 125 canonical pools over ~30h (`getSignaturesForAddress(pool)` + parsed transactions) and for curve TradeEvents (bundle share).
+  - Dune for base rates in backtests.
+  - **Evidence:** per token, P_ref, the 23 hourly TWAPs, and the transaction signatures at each boundary.
+  - **Check (Agent 4):** whether PumpSwap Buy/Sell events carry post-trade reserves. If they don't, reconstruct from the migration deposit plus swaps, which deposits break, so we would need price from the trade's amounts instead.
+- **Demo appeal (1–5):** 5. It is literally the project's name: a live grid of tiles turning red as coins rug, and the market resolving early.
+- **Build effort (S / M / L):** M. It shares the indexer with #1.
+- **Verdict:** BUILD.
+
+#### 3. Blue-chip trench duel, settled on Pyth
+- **Question shown to users:** "Who outperforms over the next 24h: $WIF or $BONK?"
+  - YES = the first-named coin.
+- **Family:** B1 (hardened).
+- **Universe:**
+  - A fixed pair {A, B} from an **allowlist**. A memecoin qualifies if it:
+    - has a Pyth price feed (BONK, WIF, POPCAT confirmed; FARTCOIN, PENGU, etc. to verify);
+    - is ≥ 30 days old;
+    - has a median Pyth conf/price ≤ 0.5% over the prior 24h.
+  - The pair is chosen from all eligible pairs with `seed = sha256(blockhash of the slot 150 slots before creation)`, so nobody can pre-position on a known pair.
+- **Metric + resolution rule:**
+  - R_X = TWAP_end(X) / TWAP_start(X).
+    - TWAP_start = the mean of 360 one-minute Pyth Benchmarks prices over [t_c − 6h, t_c). It is **computed before opening and written into the spec**.
+    - TWAP_end = the mean of 60 one-minute samples over [T − 1h, T).
+  - Drop samples with conf/price > 2% and use the last valid one instead. If more than 20% of end samples are invalid for either leg → void.
+  - YES iff R_A > R_B. Tie → NO.
+  - **Spec parameters:** `{"priceSource":"pyth","sampleSec":60,"startTwapMin":360,"endTwapMin":60,"maxConfRatio":0.02,"maxInvalidShare":0.2,"tradingClose":"T-60m","tie":"NO"}`
+- **Window / duration:**
+  - 24h, or a weekly Sunday-to-Sunday edition.
+  - **Trading closes at T − 1h**, when the end-TWAP window starts. Set the pm-AMM's expiry to that time.
+- **Line / opening price:**
+  - P(YES) = Φ(μ̂/(σ_ratio·√T)) with μ̂ = 0, so the market opens at about 0.50.
+  - σ_ratio = EWMA realized volatility of ln(A/B) from 30 days of one-minute Pyth data. It sizes L0 and the caps, not the price.
+  - Do not add a momentum tilt. It would be a public, exploitable edge.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **Bend the end TWAP of the cheaper leg by 1% for 1h, against CEX arbitrage and the Pyth publisher aggregate:**
+    - WIF/BONK tier ≈ $10–60k.
+    - POPCAT tier ≈ $1.5–15k.
+    - Over 24h, σ of the ratio is ≈ 6–10%, so a ±1% close call happens about 10% of the time.
+  - **Bend the 6h start TWAP:** ≥ 6× the end-TWAP cost, and the pair is unknown in advance.
+  - **Stale opening price:** if the snapshot is older than 50 slots, or ln(A/B) has moved more than 0.25σ_1h since the snapshot, abort creation.
+  - **Caps:**
+    - Per side ≈ 0.3 × U_twap(1%, 1h) of the cheaper leg: ≈ $1–3k (POPCAT tier) and ≈ $5–15k (WIF/BONK tier).
+    - **L0 ramp:** 20% → 100% over the first 15 min.
+- **Insider risk:**
+  - Moderate. CEX listing or delisting news, treasury or DAO actions, and coordinated KOL raids.
+  - Price-based returns are immune to burns.
+  - The caps bound the damage.
+- **Data needed + likely source:**
+  - **Pyth Benchmarks/Hermes** for resolution. It has needed an API key since Aug 2026 and allows 10 requests per 10s, which is plenty for 420 samples per leg. Feed IDs are frozen in the spec.
+  - Birdeye or Jupiter for **display only**.
+  - **Evidence:** (publishTime, price, conf, feedId) for every sample.
+- **Demo appeal (1–5):** 4.
+- **Build effort (S / M / L):** S. No pool math and no multi-pool canonicalization.
+- **Verdict:** BUILD.
+
+#### 4. Narrative face-off (frozen baskets)
+- **Question shown to users:** "Dogs vs Cats: will the dog basket beat the cat basket over the next 24h?"
+- **Family:** C (hardened).
+- **Universe:**
+  - Two frozen baskets of 3–6 tokens each, drawn **only from the #3 allowlist**. No token may be in both baskets.
+  - **The AI** (Claude) proposes the narrative labels and the members. It sees only structured features: symbol, the allowlist entry, CoinGecko-style category tags, MC and 30-day returns. It never sees descriptions or socials.
+  - **A deterministic validator rejects** anything off the allowlist, any basket with fewer than 3 members, and any weight above the cap.
+  - The prompt and output hashes are stored in the spec.
+- **Metric + resolution rule:**
+  - Weights w_i are frozen at creation: MC-weighted, each capped at 35%, then renormalized.
+  - Basket return = Σ w_i·clip(R_i, 0.5, 2.0), with R_i defined exactly as in #3.
+  - YES iff return_dog > return_cat. Tie → NO.
+- **Window / duration:** 24h, with trading closing at T − 1h.
+- **Line / opening price:** 0.50 (with zero drift). σ of the basket-return ratio comes from 30 days of one-minute data, and is used for caps and L0.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - Moving the basket by δ requires moving member i by δ/w_i. With w ≤ 0.35, the cost is ≥ 2.9 × the cheapest member's U_twap.
+  - **Prompt injection is designed out:** the AI picks from the allowlist only and sees no free text.
+  - Cap per side ≈ 0.3 × 2.9 × U_twap(1%, 1h) of the cheapest member.
+- **Insider risk:** the same as #3. It is diluted by basket weights.
+- **Data needed + likely source:** Pyth Benchmarks (as in #3), plus a Claude API call at creation.
+- **Demo appeal (1–5):** 4. It shows "AI proposes, math resolves" safely.
+- **Build effort (S / M / L):** S once #3 exists. It is a new spec, not new code.
+- **Verdict:** MAYBE. Promote it to BUILD if #3 is done by day 4.
+
+#### 5. Weekly runner count
+- **Question shown to users:** "Will ≥ [line] pump.fun coins launched this week hold a $5M+ value for 6 straight hours?"
+- **Family:** D (hardened).
+- **Universe:** SOL-quote pump.fun mints created Mon 00:00 – Sun 24:00 UTC that migrated to their canonical pool.
+- **Metric + resolution rule:**
+  - A token counts as a **runner** if some 6h interval inside the week satisfies all of these:
+    - **Every** 10-minute TWAP of the canonical-pool price × 1e9 (fixed-supply FDV, so it is immune to burns), times the Pyth SOL/USD 1-minute price, is ≥ $5M.
+    - At the interval's end, there are ≥ 750 **independent holders**. A holder is independent if it:
+      - is an owner wallet, not a program-derived address;
+      - holds ≥ 0.05 SOL worth;
+      - had its first transaction ≥ 72h before the token was created;
+      - has a first funder not shared with another counted holder (CEX hot wallets are exempt from that rule).
+    - The top-10 cluster-merged holders (excluding the pool and burn address) hold ≤ 30%.
+    - The bundle share is < 50%.
+  - YES iff runner count ≥ line.
+- **Window / duration:** 1 week, plus 6h of grace for intervals that start before the end. Trading closes Sunday 18:00 UTC.
+- **Line / opening price:** Poisson/NB fit on the trailing 8 weeks of runners (by the same definition) × the regime factor from #1. Line at the median.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **One fake runner** ≈ U_thin($5M) ≈ $2.7–3.1k, plus 750 aged independent sybils (≈ $0.4–1.1k and 72h of preparation), plus ~$82k of capital for 6h. Total ≈ **$3–5k**.
+    - The baseline is probably 2–15 runners a week, so 1–2 fakes flip it.
+  - **NO direction:** the top holders of real runners dump. They were often exiting anyway, so this is ≈ free.
+  - **Caps:** ≈ $1.5k per side.
+- **Insider risk:** high. Runner devs, top holders and launch farms all have an edge.
+- **Data needed + likely source:**
+  - Helius for swaps and **full token-transfer replay** for holder snapshots at past slots. Standard RPC cannot return historical account state.
+  - Pyth SOL/USD.
+  - Funding-graph lookups (first inbound SOL per holder).
+- **Demo appeal (1–5):** 4.
+- **Build effort (S / M / L):** L, because of the holder replay.
+- **Verdict:** ROADMAP. Only a capped "lite" version without the holder filters fits the hackathon, and it would be a toy.
+
+#### 6. Vamp field
+- **Question shown to users:** "Will $ORIG's vamps grab ≥ 25% of its value within 24h?"
+- **Family:** B2 (hardened).
+- **Universe (frozen at creation):**
+  - **Original O:** a graduated pump.fun token ≥ 24h old with FDV ≥ $5M, under a per-token cooldown of 1 market every 48h.
+  - **Vamps:** graduated pump.fun SOL-quote mints created ≥ 30 min after O whose ticker **skeleton** equals O's.
+    - Skeleton = Unicode NFKC → uppercase → strip non-alphanumerics → TR39 confusable skeleton. This defeats Cyrillic and Greek look-alike letters in both directions.
+  - Keep at most 10 vamps (by FDV at creation), one per creator, each with bundle share < 50%.
+  - No vamp created after the market opens can enter.
+- **Metric + resolution rule:**
+  - V = Σ_i min(FDV_i, 0.10·FDV_O), using 1h TWAPs at T and fixed-supply FDV.
+  - **Each vamp's contribution is capped at 10% of O**, so reaching 25% needs ≥ 3 independent vamps.
+  - YES iff V ≥ 0.25·FDV_O(1h TWAP at T).
+- **Window / duration:** 24h. Trading closes at T − 1h.
+- **Line / opening price:** a lognormal on each capped vamp FDV with σ from that vamp's realized volatility, simulated (Monte Carlo) against O's lognormal. Opening price = P(YES), floored at 0.05 and capped at 0.95.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **Pumping vamps (YES):** thin-float pump of each vamp to 10% of O. For O = $20M that means a $2M vamp: ≈ 485 SOL of buys ($44k capital), ≈ 10 SOL (~$0.9k) in fees.
+    - Three vamps ≈ $3k, but it needs three vamps the attacker controls, all existing before creation.
+  - **Dumping O (YES):** for O's whales this is ≈ free if they were exiting anyway.
+  - **Pumping O (NO):** expensive.
+  - **Caps:** ≈ $500 per side.
+- **Insider risk:** very high. Vamp devs, O's dev and O's whales all have an edge.
+- **Data needed + likely source:**
+  - PumpPortal for new-token metadata (ticker and name, for discovery).
+  - Helius for canonical-pool swaps (TWAP).
+  - A ticker-skeleton index in Postgres.
+- **Demo appeal (1–5):** 5.
+- **Build effort (S / M / L):** M.
+- **Verdict:** MAYBE, as a **"play" market**: on-chain cap $500, with the "manipulation cost ≈ $3k" badge shown openly.
+
+#### 7. Bundle meter ("How rigged is pump.fun today?")
+- **Question shown to users:** "Will more than [line]% of today's pump.fun graduations be detectably bundled by their creator?"
+- **Family:** NEW (aggregate meta-market).
+- **Universe:** the same as #1, for the UTC day.
+- **Metric + resolution rule:**
+  - A graduation is bundled iff the curve tokens net-bought by {creator} ∪ {curve buyers in the create slot through slot+2} are ≥ 50% of the curve supply.
+  - The input is bonding-curve TradeEvents.
+  - YES iff bundled / total > line.
+  - The question says "detectably": the definition is the heuristic, and that is stated publicly.
+- **Window / duration:** 24h. Trading closes at the end.
+- **Line / opening price:** a beta-binomial fit on the trailing 7 days of daily shares. Line at the median.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **Both directions cost about U_grad:**
+    - YES: a bundled fake graduation.
+    - NO: a fake graduation bought via unlinked wallets from slot+3, costing U_grad + ~$20 of sybils.
+  - Denominator ≈ 500, so 1pp ≈ 5 fakes ≈ $7–9k. σ of the share is ≈ 2–3pp, so C_close ≈ $9–11k.
+  - **Cap:** ≈ $4k per side.
+- **Insider risk:** launch farms *are* the metric. Their information edge is large relative to their share, but it is bounded by the cap.
+- **Data needed + likely source:** curve TradeEvents of graduated mints via Helius, which is already pulled for #1.
+- **Demo appeal (1–5):** 3.
+- **Build effort (S / M / L):** S once #1 exists.
+- **Verdict:** MAYBE.
+
+#### 8. Dev commitment bond
+- **Question shown to users:** "Dev 7xK… staked 500 USDC that $COIN stays above 30% of its launch price for 72h. Will it hold?"
+- **Family:** E (reframed).
+- **Universe:** a single token whose **creator wallet** opted in by signing and posting the bond. The bond is the dev's YES position. Traders take YES or NO.
+- **Metric + resolution rule:** the #2 death rule with a 0.30 ratio over [mig+1h, mig+72h]. YES iff not dead.
+- **Window / duration:** 72h.
+- **Line / opening price:** the #2 survival model, conditioned on the token's features. The dev's bond is posted at that price.
+- **Manipulation vectors + estimated cost to manipulate:**
+  - **Betrayal:** the dev buys NO through sybils, then dumps.
+    - The cap `maxNoPayout ≤ 0.5 × devBond` makes that unprofitable from the market alone: the dev loses B and wins ≤ 0.5B.
+    - The dev's dump proceeds are outside our control, so the bond is a signal, not a guarantee.
+  - **Outsiders killing the token:** they need float, at the #2 costs.
+- **Insider risk:** maximal, but disclosed and aligned. The insider is long survival.
+- **Data needed + likely source:** the same as #2, plus an on-chain opt-in instruction.
+- **Demo appeal (1–5):** 3.
+- **Build effort (S / M / L):** L. It needs program changes for the opt-in and the bond.
+- **Verdict:** ROADMAP.
+
+### My top 3 for the hackathon
+1. **#1 Graduation Pulse ladder.** It is the flagship because:
+   - Its manipulation cost can be computed and is large in bulk (≈ $100k+ per σ).
+   - The only cheap attack (a last-2h push) is one-directional, so a single OVER-side cap handles it.
+   - Its evidence set is small: a few hundred migrate signatures that anyone can re-check.
+   - Its line model is simple.
+   - It gives a crisp live moment: the counter crosses a rung → early resolve with evidence.
+2. **#2 Rug or Run cohort survival.** It is the most trench-native market, and it carries the brand.
+   - Freezing the cohort at creation removes injection after the market opens.
+   - The path-dependent "dead is permanent, two hours to die" rule stops last-minute rescues and one-hour dump games.
+   - It reuses #1's indexer, plus swap events for about 125 pools.
+   - The demo visual (tiles turning red) is the strongest we have.
+3. **#3 Pyth duel, with #4 baskets as a spec variant.** It is the only per-token family that survives the red team:
+   - Pyth removes multi-pool canonicalization and our own indexer from the trust path for blue chips.
+   - Its effort is S.
+   - #4 comes almost free on top and shows "AI proposes, math resolves" without an injection surface.
+
+**Must-haves regardless of which markets we ship.** These are the actual "manipulation-resistant by design" story:
+- spec hash and resolver git SHA stored on-chain at creation;
+- per-side open-interest caps enforced in the program, plus a per-underlying exposure ledger;
+- keeper halt at mainnet close time and halt as soon as the outcome is decided;
+- a void path at 0.5/0.5;
+- a "Cost to manipulate ≥ $X | cap $Y" badge on every market card, linking to the computation.
+
+**Cut:** B2 (except as the capped play market #6), D (→ #5 roadmap) and E (→ #8 roadmap).
+
+### Red flags in the brief
+- **Principle 4's filters create false security on young tokens.**
+  - Holders: 300 naive holders ≈ $1 sunk.
+  - Liquidity: in a burned-LP canonical CPMM it is fixed by price, and non-canonical LP can be withdrawn, so it costs nothing to fake.
+  - "Sustained MC" on a token whose float the attacker owns costs only fees (U_thin ≈ $2–3k at any target, plus temporary capital). A pump.fun dev gets the whole float by buying the curve inside the create transaction.
+  - **Fix:**
+    - Use price, not MC: fixed-supply FDV from the canonical pool.
+    - Define "sustained" as *every* 1-minute (or 10-minute) TWAP ≥ X over N consecutive minutes, time-weighted over slots, never point samples. This defeats pushing the price right before each sample.
+    - Exclude the first 10 min after migration (BOOST).
+    - Count only independent, aged holders (definition in #5).
+    - Accept that **per-token markets on young tokens can only carry tiny caps.**
+- **Principle 6 is undefined in mechanism.**
+  - The brief's `L0 = f(manipulation cost)` bounds LP loss but **not** total extractable payout. An attacker also wins other traders' stakes.
+  - What principle 6 needs:
+    - per-side open-interest caps in the program;
+    - **one-sided caps** where manipulation only goes one way (#1);
+    - a **per-mint and per-creator-cluster exposure ledger** across all markets and ladder rungs;
+    - manipulation-cost estimates based on locked depth or Pyth tier, **never on volume**, because volume can be wash-traded to inflate the cap.
+- **The example spec's universe is exploitable.**
+  - `"sources": ["pumpfun","pumpswap"]`: PumpSwap's `create_pool` is permissionless, so any SPL token qualifies.
+  - Define the universe as a pump.fun `create`/`create_v2` mint, plus pump.fun migrate, plus the canonical pool (`pool.creator == pumpPoolAuthorityPda(mint)`).
+- **Quote assets changed.**
+  - USDC curves (since May 21, 2026) graduate at a fixed ~$58.8k, while SOL curves graduate at ~85 SOL. About 93 quote assets now exist, including tokenized stocks.
+  - Counts mix two different regimes.
+  - USD market cap on a thin quote asset can be inflated by pumping that quote asset.
+  - Restrict the universe to SOL quote, with USDC as an optional separate universe.
+- **Use FDV or price, not MC.** BOOST burns supply in the first 5 min after migration, and burns change MC.
+- **Protocol rule changes are an insider and regime risk.** The graduation rate moved from about 0.8% to 6.7% within weeks after BOOST.
+  - Fingerprint the curve-parameter fields and the program's last-deploy slot at creation; void on change.
+  - Pause market creation when the regime factor hits its clip.
+  - The Aug 2026 reference numbers (~660 graduations a day) are probably stale. Recompute baselines before setting caps.
+- **"Anyone can re-run" needs scoping.**
+  - Standard RPC has no historical account state, so metrics must be defined over finalized transaction and event logs (curve TradeEvents, PumpSwap swap events).
+  - **Holder counts at a past slot are not reproducible** without replaying every transfer. Keep them out of v1 resolution.
+  - Pyth Benchmarks now needs an API key, but the data stays verifiable (signed).
+  - **Resolve only from backfilled data** (`getSignaturesForAddress`, finalized). Use live streams only for the UI. If backfill and live counts disagree beyond tolerance → void.
+- **The resolver is a single key.**
+  - Store specHash, resolverVersion and evidenceHash on-chain.
+  - Add a **challenge window** before claims (demo: 10 min; production: 24h). A mismatched recomputation freezes the market for a multisig decision.
+  - Void needs a 0.5/0.5 redemption path. Check whether the pm-AMM implementation supports it (Agent 6); it may need a thin wrapper.
+- **The pm-AMM expiry is not the resolution time.**
+  - For TWAP-ending markets, set T to the **start** of the averaging window (trading close).
+  - Monotone markets (#1 counts, #2 deaths) get decided early. Without a keeper **halt-on-determined**, the LP leaks to whoever watches the indexer.
+  - **The devnet clock is not mainnet time.** Close trading by mainnet blockTime through a keeper-set halt flag, with a 2-min buffer. The program must reject trades once halted.
+- **Market creation can be front-run.** Public templates, schedules and model inputs let attackers:
+  - become the subject (D, B2);
+  - poison the line inputs (the regime factor);
+  - snipe a stale opening price.
+  - **Fixes:**
+    - eligibility allowlists;
+    - blockhash-seeded selection;
+    - clip the regime factor;
+    - snapshot ≤ 50 slots old, and abort if the underlying moved > 0.25σ;
+    - L0 ramp from 20% to 100% over 15 min;
+    - post Telegram alerts only after the on-chain create;
+    - publish every generator proposal, including rejected ones.
+- **"AI may propose" is a prompt-injection surface.** Token metadata is written by attackers. The AI must choose from a deterministically filtered candidate set using structured features only, and a validator must re-check its output.
+- **Aggregator choice matters as much as metric choice.**
+  - "Any", "max" and "top" aggregates are as weak as their cheapest member.
+  - "Sum" is dominated by its largest member.
+  - Prefer counts or shares over large N, medians, and capped weights.
+  - D ("top new token") and B2 ("the vamp") are max-type selections.
+- **On devnet the resistance claim can't be tested,** because test USDC gives no attacker any incentive.
+  - Make it visible instead: the per-market cost badge and the enforced caps.
+  - Replay one real attack in the demo: show a self-bonded mainnet token flagged as bundled, with transaction evidence.
+- **Conflict of interest.** The operator and team generate markets and see them first, and the team includes an active trader.
+  - Commit specs on-chain before opening.
+  - Bar operator wallets from trading, or publicly disclose them.
+- **Sources checked:**
+  - [The Block on BOOST and graduation rates (Jul 2026)](https://theblock.co/news/defi/2026-07-29-pump-fun-token-graduation-rate-jumps-boost-changes-launch-incentives-409815)
+  - [The Defiant on USDC pools](https://thedefiant.io/news/defi/pump-fun-launches-usdc-paired-liquidity-pools-gi72da)
+  - [The Defiant on tokenized-stock quote assets](https://thedefiant.io/news/defi/pump-fun-lets-creators-launch-coins-priced-in-tokenized-stocks)
+  - [pump.fun fee tiers (Intercom)](https://intercom.help/pumpfun-web/en/articles/11002413-transaction-fees-on-pump-fun)
+  - [Bitquery on pump.fun → PumpSwap migration](https://docs.bitquery.io/docs/blockchain/Solana/Pumpfun/pump-fun-to-pump-swap/)
+  - [pump.fun public docs (canonical pool, LP burn)](https://deepwiki.com/pump-fun/pump-public-docs)
+  - [Pyth historical data / Benchmarks (API key)](https://docs.pyth.network/price-feeds/use-historical-price-data)
+  - [CryptoSlate SOL price](https://cryptoslate.com/coins/solana/price-prediction/)
+  - The curve arithmetic and unit costs are my own derivations from these parameters.

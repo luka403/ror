@@ -1,0 +1,38 @@
+{
+  "name": "rug-or-run",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "db:up": "docker compose up -d postgres",
+    "db:migrate": "pnpm --filter @ror/engine migrate",
+    "spike:pmamm": "pnpm --filter @ror/spikes pmamm",
+    "spike:count": "pnpm --filter @ror/engine count-hour",
+    "backfill": "pnpm --filter @ror/engine backfill",
+    "listen": "pnpm --filter @ror/engine listen",
+    "index": "pnpm --filter @ror/engine index",
+    "engine": "pnpm --filter @ror/engine engine",
+    "verify": "pnpm --filter @ror/engine verify --",
+    "test": "pnpm -r test",
+    "api": "pnpm --filter @ror/engine api",
+    "web": "pnpm --filter @ror/web dev"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ],
+    "ignoredBuiltDependencies": [
+      "sharp",
+      "unrs-resolver"
+    ]
+  }
+}

@@ -89,7 +89,7 @@ export function YesNo({ p, size = "sm", labels = ["Yes", "No"] }: { p: number; s
 }
 
 /** Probability-over-time line, 0–100% axis, with the window's open/close on the x axis. */
-export function ProbChart({ points, start, end, height = 220, color = "#00a86b" }: { points: ChartPoint[]; start: string; end: string; height?: number; color?: string }) {
+export function ProbChart({ points, reference, start, end, height = 220, color = "#00a86b" }: { points: ChartPoint[]; reference?: ChartPoint[]; start: string; end: string; height?: number; color?: string }) {
   const W = 640;
   const H = height;
   const pad = { l: 8, r: 44, t: 12, b: 24 };
@@ -98,6 +98,7 @@ export function ProbChart({ points, start, end, height = 220, color = "#00a86b" 
   const x = (t: number) => pad.l + ((t - t0) / (t1 - t0)) * (W - pad.l - pad.r);
   const y = (p: number) => pad.t + (1 - p) * (H - pad.t - pad.b);
   const path = points.map((pt, i) => `${i ? "L" : "M"}${x(Date.parse(pt.t)).toFixed(1)},${y(pt.p).toFixed(1)}`).join(" ");
+  const refPath = (reference ?? []).map((pt, i) => `${i ? "L" : "M"}${x(Date.parse(pt.t)).toFixed(1)},${y(pt.p).toFixed(1)}`).join(" ");
   const last = points.at(-1);
   const area = last ? `${path} L${x(Date.parse(last.t)).toFixed(1)},${y(0)} L${x(Date.parse(points[0]!.t)).toFixed(1)},${y(0)} Z` : "";
   const hh = (t: number) => new Date(t).toISOString().slice(11, 16);
@@ -118,6 +119,7 @@ export function ProbChart({ points, start, end, height = 220, color = "#00a86b" 
         </g>
       ))}
       {area && <path d={area} fill="url(#pc-fill)" />}
+      {refPath && <path d={refPath} fill="none" stroke="#9ca3af" strokeWidth={1.5} strokeDasharray="5 4" />}
       {path && <path d={path} fill="none" stroke={color} strokeWidth={2.25} strokeLinejoin="round" />}
       {last && <circle cx={x(Date.parse(last.t))} cy={y(last.p)} r={4.5} fill={color} stroke="white" strokeWidth={2} />}
       <text x={pad.l} y={H - 6} fontSize={11} fill="#9ca3af">

@@ -55,7 +55,8 @@ export const solscanAccount = (a: string, cluster?: "devnet") => `https://solsca
 export const shortKey = (k: string) => `${k.slice(0, 4)}…${k.slice(-4)}`;
 
 // ---- board (apps/engine/src/board/board.ts) ----
-export type Outcome = { key: string; label: string; line?: number; yes: number; open: number | null; primary?: boolean };
+/** yes = current price: pm-AMM pool price for a listed line, else the model probability (`model`). */
+export type Outcome = { key: string; label: string; line?: number; yes: number; open: number | null; primary?: boolean; model?: number; source?: "pool" | "model" };
 export type ChartPoint = { t: string; p: number };
 export type BoardMarket = {
   id: string;
@@ -80,6 +81,7 @@ export type PulseDetail = {
   model: { eWin: number; mHat: number; mu: number; sd: number; line: number; p0: number; daysUsed: number; quartiles: [number, number, number]; nObs: number; eObs: number; cv: number; warnings: string[]; pricedAt: string };
   costToRigUsd: number;
   chart: ChartPoint[];
+  modelChart: ChartPoint[];
   graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
 };
 export type DuelLeg = { symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null; phoenix: string | null };

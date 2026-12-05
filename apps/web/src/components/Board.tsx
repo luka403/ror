@@ -73,7 +73,10 @@ function Featured({ id }: { id: string }) {
         </Link>
         <div className="mt-4 flex items-baseline gap-3">
           <span className="text-4xl font-bold tabular-nums text-yes">{pct(primary.yes)}</span>
-          <span className="text-sm text-gray-500">chance of {primary.label.toLowerCase()}</span>
+          <span className="text-sm text-gray-500">
+            chance of {primary.label.toLowerCase()}
+            {primary.source === "pool" && primary.model != null && <span className="ml-1 text-gray-400">· model {pct(primary.model)}</span>}
+          </span>
           {Math.abs(delta) >= 0.005 && (
             <span className={`text-sm font-semibold ${delta > 0 ? "text-yes" : "text-no"}`}>
               {delta > 0 ? "▲" : "▼"} {Math.abs(Math.round(delta * 100))} since open
@@ -81,7 +84,7 @@ function Featured({ id }: { id: string }) {
           )}
         </div>
         <div className="mt-2">
-          <ProbChart points={chart} start={m.window.start} end={m.window.end} height={200} />
+          <ProbChart points={chart} reference={m.detail.kind === "pulse" && m.listing === "onchain" ? m.detail.modelChart : undefined} start={m.window.start} end={m.window.end} height={200} />
         </div>
       </div>
       <div className="flex flex-col">

@@ -58,6 +58,9 @@ export async function priceM1(opts: { start: Date; end: Date; now?: Date; univer
   const warnings: string[] = [];
   const cov = await coverage();
   const nowHour = Math.floor(now / HOUR) * HOUR;
+  // Counts after the indexer's complete tip are unknown, not zero: use data only up to there.
+  const dataEnd = cov.to ? Math.min(now, cov.to.getTime()) : now;
+  const dataHour = Math.floor(dataEnd / HOUR) * HOUR;
 
   // History we may use: complete hours inside DB coverage, before `now`.
   const histFrom = Math.max(nowHour - M1_PARAMS.baselineDays * 24 * HOUR, cov.from ? Math.ceil(cov.from.getTime() / HOUR) * HOUR : nowHour);
@@ -68,7 +71,7 @@ export async function priceM1(opts: { start: Date; end: Date; now?: Date; univer
   // b(h) per UTC hour-of-day from complete hours in [histFrom, nowHour).
   const byHod = new Map<number, number[]>();
   const hoursByHod = new Map<number, number[]>();
-  for (let h = histFrom; h < nowHour; h += HOUR) {
+  for (let h = histFrom; h < dataHour; h += HOUR) {
     const hod = new Date(h).getUTCHours();
     byHod.set(hod, [...(byHod.get(hod) ?? []), countAt(h)]);
     hoursByHod.set(hod, [...(hoursByHod.get(hod) ?? []), h]);
@@ -93,8 +96,8 @@ export async function priceM1(opts: { start: Date; end: Date; now?: Date; univer
   let nObs = 0;
   let eObs = 0;
   const regFrom = Math.max(histFrom, nowHour - M1_PARAMS.regimeLookbackH * HOUR);
-  for (let h = regFrom; h <= nowHour; h += HOUR) {
-    const segEnd = Math.min(h + HOUR, now);
+  for (let h = regFrom; h <= dataHour; h += HOUR) {
+    const segEnd = Math.min(h + HOUR, dataEnd);
     if (segEnd <= h) continue;
     const frac = (segEnd - h) / HOUR;
     const ageH = (now - (h + segEnd) / 2) / HOUR;

@@ -21,7 +21,10 @@ export function MarketCard({ m }: { m: BoardMarket }) {
       <div className="mt-4 space-y-2">
         {rows.map((o) => (
           <div key={o.key} className="flex items-center gap-3">
-            <div className={`min-w-0 flex-1 truncate text-sm ${o.primary ? "font-semibold text-ink" : "text-gray-600"}`}>{o.label}</div>
+            <div className={`min-w-0 flex-1 truncate text-sm ${o.primary ? "font-semibold text-ink" : "text-gray-600"}`}>
+              {o.label}
+              {o.source === "pool" && <span className="ml-1.5 rounded bg-emerald-50 px-1 text-[10px] font-semibold text-emerald-700" title={`Pool price · model ${pct(o.model ?? o.yes)}`}>pool</span>}
+            </div>
             <div className="w-12 text-right text-sm font-bold tabular-nums text-ink">{pct(o.yes)}</div>
             {m.family === "duel" ? (
               <span className={`w-[122px] rounded-md py-1 text-center text-xs font-semibold ${o.key === "a" ? "bg-yes-soft text-yes" : "bg-no-soft text-no"}`}>

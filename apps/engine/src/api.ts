@@ -78,6 +78,9 @@ async function hourly(hours: number) {
   });
 }
 
+// A stray rejection in a background job must not take the board down mid-demo: log it and keep serving.
+process.on("unhandledRejection", (e) => console.error("unhandledRejection:", e));
+
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", "http://x");

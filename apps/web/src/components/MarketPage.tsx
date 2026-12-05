@@ -61,7 +61,10 @@ export function MarketPage({ id }: { id: string }) {
         <div>
           <div className="flex items-baseline gap-3">
             <span className="text-5xl font-bold tabular-nums text-yes">{pct(primary.yes)}</span>
-            <span className="text-gray-500">chance{m.family === "pulse" ? ` of ${primary.label.toLowerCase()}` : ` ${primary.label} wins`}</span>
+            <span className="text-gray-500">
+              chance{m.family === "pulse" ? ` of ${primary.label.toLowerCase()}` : ` ${primary.label} wins`}
+              {primary.source === "pool" && primary.model != null && <span className="ml-2 text-gray-400">· model {pct(primary.model)}</span>}
+            </span>
             {Math.abs(delta) >= 0.005 && (
               <span className={`text-sm font-semibold ${delta > 0 ? "text-yes" : "text-no"}`}>
                 {delta > 0 ? "▲" : "▼"} {Math.abs(Math.round(delta * 100))} since open
@@ -69,7 +72,19 @@ export function MarketPage({ id }: { id: string }) {
             )}
           </div>
           <div className="mt-3 rounded-2xl border border-line p-3">
-            <ProbChart points={m.detail.chart} start={m.window.start} end={m.window.end} height={260} />
+            <ProbChart
+              points={m.detail.chart}
+              reference={m.detail.kind === "pulse" && m.listing === "onchain" ? m.detail.modelChart : undefined}
+              start={m.window.start}
+              end={m.window.end}
+              height={260}
+            />
+            {m.listing === "onchain" && m.detail.kind === "pulse" && (
+              <div className="mt-1 flex gap-4 px-2 text-xs text-gray-500">
+                <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 bg-yes" /> Pool price (pm-AMM)</span>
+                <span className="flex items-center gap-1.5"><span className="h-0 w-4 border-t-2 border-dashed border-gray-400" /> Model probability</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -85,7 +100,13 @@ export function MarketPage({ id }: { id: string }) {
                 <div className="flex-1">
                   <div className={`font-semibold ${o.primary ? "text-ink" : "text-gray-700"}`}>{o.label}</div>
                   <div className="text-xs text-gray-400">
-                    {m.family === "duel" ? "Outperforms the other leg" : o.primary ? (m.listing === "onchain" ? "Listed line · trades on-chain" : "Listed line") : "Ladder rung · model price"}
+                    {m.family === "duel"
+                      ? "Outperforms the other leg"
+                      : o.source === "pool"
+                        ? `Pool price · model ${pct(o.model ?? o.yes)}`
+                        : o.primary
+                          ? m.listing === "onchain" ? "Listed line · trades on-chain" : "Listed line · model price"
+                          : "Ladder rung · model price"}
                     {o.open != null ? ` · opened ${pct(o.open)}` : ""}
                   </div>
                 </div>

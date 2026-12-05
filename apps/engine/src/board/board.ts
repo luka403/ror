@@ -15,6 +15,7 @@ import { priceM1, type M1Price } from "../m1/model.ts";
 import { NegBin } from "../m1/negbin.ts";
 import { COST_PER_GRADUATION_USD } from "../m1/spec.ts";
 import { fetchTokens, type DexToken } from "./dexscreener.ts";
+import { poolState } from "./pool.ts";
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -25,7 +26,9 @@ const universe: M1Universe = UNIVERSES[UNIVERSE_NAME]!;
 
 // ---------------------------------------------------------------- types
 
-export type Outcome = { key: string; label: string; line?: number; yes: number; open: number | null; primary?: boolean };
+/** yes = the market's current price: the pm-AMM pool price for a listed line, otherwise the model's
+ *  probability. `model` always carries the model's probability so the UI can show both. */
+export type Outcome = { key: string; label: string; line?: number; yes: number; open: number | null; primary?: boolean; model?: number; source?: "pool" | "model" };
 export type ChartPoint = { t: string; p: number };
 export type BoardMarket = {
   id: string;
@@ -52,7 +55,10 @@ export type PulseDetail = {
     pricedAt: string;
   };
   costToRigUsd: number;
+  /** Pool price for on-chain markets, model probability for previews. */
   chart: ChartPoint[];
+  /** Model probability over the window (reference line). */
+  modelChart: ChartPoint[];
   graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
 };
 export type DuelLeg = { symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null; phoenix: string | null };
@@ -88,7 +94,16 @@ function memo<T>(key: string, ttlMs: number, fn: () => Promise<T>): Promise<T> {
 /** Model as the generator would have priced it: at creation time for started windows (frozen). */
 function pulseModel(start: number, end: number, now: number) {
   const createdAt = start - CREATE_LEAD;
-  if (now >= createdAt) return memo(`m1:${start}:${end}`, 6 * HOUR, () => priceM1({ start: new Date(start), end: new Date(end), now: new Date(createdAt), universe }));
+  if (now >= createdAt) {
+    const key = `m1:${start}:${end}`;
+    const v = memo(key, 6 * HOUR, () => priceM1({ start: new Date(start), end: new Date(end), now: new Date(createdAt), universe }));
+    // Don't freeze a price made while the indexer was behind: re-price every minute until it caught up.
+    v.then((r) => {
+      const hit = cache.get(key);
+      if (hit?.v === v && r.warnings.some((w) => w.startsWith("indexer tip is stale"))) hit.ttl = MIN;
+    }, () => {});
+    return v;
+  }
   return memo(`m1u:${start}:${end}`, MIN, () => priceM1({ start: new Date(start), end: new Date(end), now: new Date(now), universe }));
 }
 
@@ -103,8 +118,9 @@ export function probOver(model: { mu: number; variance: number }, line: number, 
 }
 
 async function onchainFor(start: number, end: number) {
-  const [row] = await sql<{ spec_hash: string; market_pda: string; status: string; outcome: "YES" | "NO" | null; line: string; seed: number | null }[]>`
-    select spec_hash, market_pda, status, outcome, spec->'resolve'->>'line' as line, (spec->'seed'->>'usdc')::float as seed
+  const [row] = await sql<{ spec_hash: string; market_pda: string; status: string; outcome: "YES" | "NO" | null; line: string; seed: number | null; p0: number | null }[]>`
+    select spec_hash, market_pda, status, outcome, spec->'resolve'->>'line' as line, (spec->'seed'->>'usdc')::float as seed,
+           (spec->'pricing'->>'p0')::float as p0
     from markets
     where template = 'count_events' and window_start = ${new Date(start)} and window_end = ${new Date(end)}
       and status in ('created', 'resolving', 'resolved')
@@ -131,15 +147,24 @@ async function pulse(hours: 1 | 6, start: number, now: number, withDetail: boole
   const count = started ? await windowCount(new Date(start), new Date(Math.min(now, end)), universe) : 0;
   const frac = started ? Math.max(0, (end - Math.min(now, end)) / (end - start)) : 1;
   const status: BoardMarket["status"] = chain?.outcome ? "resolved" : now >= end ? "closed" : started ? "live" : "upcoming";
+  // Listed market: its price is the pool price, not the model.
+  const pool = chain && !chain.outcome ? await poolState(chain.market_pda) : null;
 
-  const outcomes: Outcome[] = lines.map((line) => ({
-    key: `over-${line}`,
-    label: `Above ${line}`,
-    line,
-    yes: status === "upcoming" ? probOver(model, line, 0, 1) : probOver(model, line, count, frac),
-    open: probOver(model, line, 0, 1),
-    primary: line === frozenLine,
-  }));
+  const outcomes: Outcome[] = lines.map((line) => {
+    const modelP = status === "upcoming" ? probOver(model, line, 0, 1) : probOver(model, line, count, frac);
+    const listed = line === frozenLine && !!chain;
+    const yes = listed && chain.outcome ? (chain.outcome === "YES" ? 1 : 0) : listed && pool ? pool.yesPrice : modelP;
+    return {
+      key: `over-${line}`,
+      label: `Above ${line}`,
+      line,
+      yes,
+      open: listed && chain.p0 != null ? chain.p0 : probOver(model, line, 0, 1),
+      primary: line === frozenLine,
+      model: modelP,
+      source: listed && (pool || chain.outcome) ? "pool" : "model",
+    };
+  });
   // Primary outcome (the listed line) first.
   outcomes.sort((a, b) => Number(b.line === frozenLine) - Number(a.line === frozenLine));
 
@@ -163,15 +188,26 @@ async function pulse(hours: 1 | 6, start: number, now: number, withDetail: boole
   if (!withDetail) return market as BoardDetail;
 
   const grads = started ? await gradTimes(start, Math.min(now, end)) : [];
-  const chart: ChartPoint[] = [];
+  const modelChart: ChartPoint[] = [];
   if (started) {
     const step = hours === 1 ? MIN : 5 * MIN;
     let i = 0;
     for (let t = start; t <= Math.min(now, end); t += step) {
       while (i < grads.length && grads[i]!.block_time.getTime() < t) i++;
-      chart.push({ t: iso(t), p: probOver(model, frozenLine, i, (end - t) / (end - start)) });
+      modelChart.push({ t: iso(t), p: probOver(model, frozenLine, i, (end - t) / (end - start)) });
     }
-    chart.push({ t: iso(Math.min(now, end)), p: outcomes[0]!.yes });
+    modelChart.push({ t: iso(Math.min(now, end)), p: outcomes[0]!.model ?? outcomes[0]!.yes });
+  }
+  let chart = modelChart;
+  if (chain) {
+    // Pool price history (recorded every ~30 s by the API), starting at the opening price.
+    const rows = await sql<{ ts: Date; yes_price: number }[]>`
+      select ts, yes_price from pool_samples where market_pda = ${chain.market_pda} and ts >= ${new Date(start)} and ts <= ${new Date(end)} order by ts`;
+    chart = [
+      { t: iso(start), p: outcomes[0]!.open ?? outcomes[0]!.yes },
+      ...rows.map((r) => ({ t: r.ts.toISOString(), p: r.yes_price })),
+    ];
+    if (started) chart.push({ t: iso(Math.min(now, end)), p: outcomes[0]!.yes });
   }
   return {
     ...market,
@@ -186,6 +222,7 @@ async function pulse(hours: 1 | 6, start: number, now: number, withDetail: boole
       },
       costToRigUsd: COST_PER_GRADUATION_USD,
       chart,
+      modelChart,
       graduations: grads
         .slice(-60)
         .reverse()
@@ -315,14 +352,21 @@ export async function board(now = Date.now()): Promise<BoardMarket[]> {
     const sixNow = Math.floor(now / (6 * HOUR)) * 6 * HOUR;
     const six = now - sixNow < 3 * HOUR ? sixNow : sixNow + 6 * HOUR;
     const block = Math.floor(now / (DUEL_HOURS * HOUR)) * DUEL_HOURS * HOUR;
-    const items: Promise<BoardDetail>[] = [pulse(1, H, now, false), pulse(1, H + HOUR, now, false), pulse(6, six, now, false)];
+    // Decide every duel's block first: no promise may sit unobserved across an await, or a
+    // rejection in it would be an unhandled rejection and take the process down.
+    const duelStarts: [string, string, number][] = [];
     for (const [a, b] of DUELS) {
       // Live block only if we recorded the reference prices at its start.
       const A = ALLOWLIST.find((x) => x.symbol === a)!;
       const hasRef = (await priceAt(A.mint, block, 5 * MIN)) != null;
-      items.push(duel(a, b, hasRef && now < block + DUEL_HOURS * HOUR - DUEL_END_TWAP ? block : block + DUEL_HOURS * HOUR, now, false));
+      duelStarts.push([a, b, hasRef && now < block + DUEL_HOURS * HOUR - DUEL_END_TWAP ? block : block + DUEL_HOURS * HOUR]);
     }
-    const settled = await Promise.allSettled(items);
+    const settled = await Promise.allSettled([
+      pulse(1, H, now, false),
+      pulse(1, H + HOUR, now, false),
+      pulse(6, six, now, false),
+      ...duelStarts.map(([a, b, s]) => duel(a, b, s, now, false)),
+    ]);
     return settled.flatMap((s) => (s.status === "fulfilled" ? [s.value as BoardMarket] : (console.error("board item failed:", s.reason), [])));
   });
 }
@@ -379,6 +423,18 @@ async function fillGraduationMeta() {
       await sql`insert into token_meta (mint, source, updated_at) values (${mint}, 'none', now()) on conflict (mint) do update set updated_at = now()`;
 }
 
+/** Pool price of every live on-chain market, for the board charts. */
+async function recordPoolPrices() {
+  const rows = await sql<{ market_pda: string }[]>`
+    select market_pda from markets
+    where status in ('created', 'resolving') and market_pda is not null and window_end > now() - interval '15 minutes'`;
+  const now = new Date();
+  for (const { market_pda } of rows) {
+    const s = await poolState(market_pda);
+    if (s && !s.resolved) await sql`insert into pool_samples (market_pda, ts, yes_price) values (${market_pda}, ${now}, ${s.yesPrice}) on conflict do nothing`;
+  }
+}
+
 export function startBoardJobs() {
   const every = (ms: number, name: string, fn: () => Promise<void>) => {
     const run = () => fn().catch((e) => console.error(`${name}:`, (e as Error).message));
@@ -387,4 +443,5 @@ export function startBoardJobs() {
   };
   every(30_000, "recordPrices", recordPrices);
   every(60_000, "fillGraduationMeta", fillGraduationMeta);
+  every(30_000, "recordPoolPrices", recordPoolPrices);
 }

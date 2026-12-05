@@ -43,14 +43,24 @@ export async function windowCount(from: Date, to: Date, u: M1Universe): Promise<
  * fetched and classified. Work runs newest-first, so it is (newest pending, tip].
  */
 export async function coverage(): Promise<{ from: Date | null; to: Date | null; pending: number }> {
-  const [r] = await sql<{ min_t: Date | null; max_t: Date | null; newest_pending: Date | null; pending: string }[]>`
+  const [r] = await sql<{ min_t: Date | null; max_t: Date | null; oldest_pending: Date | null; newest_pending: Date | null; pending: string }[]>`
     select min(block_time) min_t, max(block_time) max_t,
+           min(block_time) filter (where kind is null) oldest_pending,
            max(block_time) filter (where kind is null) newest_pending,
            count(*) filter (where kind is null) pending
     from wa_signatures`;
   // Complete up to the last successful tip poll (minus ~30 s for finalization), even in quiet periods.
   const [tip] = await sql<{ updated_at: Date }[]>`select updated_at from indexer_state where key = 'tip_polled_at'`;
   const polled = tip ? new Date(tip.updated_at.getTime() - 30_000) : null;
-  const to = polled && (!r!.max_t || polled > r!.max_t) ? polled : r!.max_t;
-  return { from: r!.newest_pending ?? r!.min_t, to, pending: Number(r!.pending) };
+  let from = r!.min_t;
+  let to = polled && (!r!.max_t || polled > r!.max_t) ? polled : r!.max_t;
+  // Unclassified signatures leave a hole. Backfill leaves it at the old end, a network outage in
+  // follow mode leaves it at the new end; keep whichever complete side is longer.
+  if (r!.oldest_pending && r!.newest_pending && from && to) {
+    const after = to.getTime() - r!.newest_pending.getTime();
+    const before = r!.oldest_pending.getTime() - from.getTime();
+    if (after >= before) from = r!.newest_pending;
+    else to = r!.oldest_pending;
+  }
+  return { from, to, pending: Number(r!.pending) };
 }

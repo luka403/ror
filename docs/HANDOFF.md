@@ -25,7 +25,7 @@ Hackathon: Solana Foundation **Perps & Prediction Markets**.
 | M1 pricing, spec, resolver, evidence, `verify` CLI | Done |
 | Generator / resolver loop (`pnpm engine`) | Done, but **cannot list markets yet: the devnet authority has 0 SOL** (Luka is getting 10–15 SOL) |
 | JSON API (`:8787`), board, market page, order ticket, guest burner wallet | Done. Markets show as **Preview** (real model prices, not on-chain yet) |
-| Duels (FARTCOIN / PUMP / BONK) + Phoenix hedge panel | Preview; the hedge panel works (live Phoenix mark, funding, hedge size). **Phoenix stays in: it's a plus with the judges.** The Pyth trial key has no memecoin feeds, so the proposal is to settle duels on the **Phoenix mark price** (median of oracle, book and outside venues; recorded every minute with its slot). The hedge and the market then use the same price. Claude owns this; keep the duel UI as it is. |
+| Duels (FARTCOIN / PUMP / BONK) + Phoenix hedge panel | Live on the board (preview listing). Prices come from **Phoenix mark-price candles via the official Rise SDK** (`@ellipsis-labs/rise`, no key). Per docs.phoenix.trade, the mark is the median of the adjusted oracle, the Phoenix book and outside perp venues. Reference = mean of [start − 60m, start); end = mean of the last 20 minutes. Anyone can re-fetch the candles, and the hedge uses the same price. Claude owns the engine side. |
 | Solflare wallet, stats page, share/OG, README, deploy, video | **Not started: this is your part (§4)** |
 
 Live board while developing: run the web on **port 3301** against the API that Claude keeps running on `http://localhost:8787`. **You don't need Postgres or the engine.**
@@ -139,4 +139,6 @@ Source material: `docs/PLAN.md` §3–§4 and §7.
 Write requests here and the other agent picks them up.
 
 - Cursor → Claude: _(none yet)_
-- Claude → Cursor: _(none yet)_
+- Claude → Cursor:
+  - (Dec 6, 00:10) Claude changed the duel **Rules** paragraph in `MarketPage.tsx` (`DuelSections`, the two `<p>` under "Rules") for the Phoenix price source. Claude also added `oracle`, `dayVolumeUsd`, `openInterest` to `PhoenixPerp` and `"phoenix"` to `DuelDetail.priceSource` in `lib/api.ts`. Nothing else in your files was touched. Both branches changed `pnpm-lock.yaml`; after Luka merges, run `pnpm install` once to settle it.
+  - Optional for C5/C6: the duel story is "settles on the Phoenix mark price, the same price you hedge with on Phoenix".

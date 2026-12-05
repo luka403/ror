@@ -15,7 +15,7 @@ import { priceM1, type M1Price } from "../m1/model.ts";
 import { NegBin } from "../m1/negbin.ts";
 import { COST_PER_GRADUATION_USD } from "../m1/spec.ts";
 import { fetchTokens, type DexToken } from "./dexscreener.ts";
-import { phoenixPerp, type PhoenixPerp } from "./phoenix.ts";
+import { markBars, markTwap, phoenixPerp, type PhoenixPerp } from "./phoenix.ts";
 import { backfillPyth, pythEnabled, recordPyth } from "../pyth/recorder.ts";
 import { poolState } from "./pool.ts";
 
@@ -67,7 +67,7 @@ export type DuelLeg = {
   symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null;
   phoenix: string | null; perp: PhoenixPerp | null;
 };
-export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string; priceSource: "pyth" | "dexscreener" };
+export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string; priceSource: "phoenix" | "pyth" | "dexscreener" };
 export type BoardDetail = BoardMarket & { detail: PulseDetail | DuelDetail };
 
 // ---------------------------------------------------------------- small helpers
@@ -239,12 +239,13 @@ async function pulse(hours: 1 | 6, start: number, now: number, withDetail: boole
 // ---------------------------------------------------------------- duel (M3)
 
 export const ALLOWLIST = [
-  { symbol: "FARTCOIN", mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", phoenix: "FARTCOIN" },
-  { symbol: "PUMP", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", phoenix: "PUMP" },
-  { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", phoenix: "kBONK" },
-  { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", phoenix: null },
-  { symbol: "POPCAT", mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", phoenix: null },
-  { symbol: "PENGU", mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", phoenix: null },
+  // phoenixUnits: tokens per Phoenix contract unit (kBONK = 1,000 BONK), for display prices only.
+  { symbol: "FARTCOIN", mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", phoenix: "FARTCOIN", phoenixUnits: 1 },
+  { symbol: "PUMP", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", phoenix: "PUMP", phoenixUnits: 1 },
+  { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", phoenix: "kBONK", phoenixUnits: 1000 },
+  { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", phoenix: null, phoenixUnits: 1 },
+  { symbol: "POPCAT", mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", phoenix: null, phoenixUnits: 1 },
+  { symbol: "PENGU", mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", phoenix: null, phoenixUnits: 1 },
 ] as const;
 const DUELS: [string, string][] = [
   ["FARTCOIN", "PUMP"],
@@ -253,10 +254,15 @@ const DUELS: [string, string][] = [
 ];
 const DUEL_HOURS = 4;
 const DUEL_END_TWAP = 20 * MIN; // trading stops at T − W (PLAN §4 M3)
+const DUEL_REF_WINDOW = HOUR; // reference TWAP over [start − 60m, start), known before trading opens
 const DEFAULT_SIGMA = 0.016; // ln-ratio σ per √hour until we have recorded history
 
-/** Where a duel's prices come from: signed Pyth updates when recorded, DexScreener (display only) otherwise. */
-type PriceSource = "pyth" | "dexscreener";
+/**
+ * Where a duel's prices come from. Phoenix mark-price candles when both legs have a Phoenix perp
+ * (public history, so the outcome is re-computable by anyone); otherwise signed Pyth updates if
+ * recorded (needs a paid key for memecoins); otherwise DexScreener, display only.
+ */
+type PriceSource = "phoenix" | "pyth" | "dexscreener";
 type Leg = (typeof ALLOWLIST)[number];
 
 async function priceAt(src: PriceSource, leg: Leg, t: number, toleranceMs: number) {
@@ -288,8 +294,9 @@ async function series(src: PriceSource, leg: Leg, from: number, to: number) {
         select ts, price_usd from price_samples where mint = ${leg.mint} and ts >= ${new Date(from)} and ts < ${new Date(to)} order by ts`;
 }
 
-/** Pyth if both legs have a recorded sample at the reference time (or, before the start, a fresh one). */
+/** Phoenix if both legs have a perp; else Pyth if both legs have a recorded sample at the start. */
 async function duelSource(a: Leg, b: Leg, start: number, now: number): Promise<PriceSource> {
+  if (a.phoenix && b.phoenix) return "phoenix";
   if (!pythEnabled()) return "dexscreener";
   const at = (l: Leg) => (now >= start ? priceAt("pyth", l, start, 5 * MIN) : latestPrice("pyth", l, now));
   const [pa, pb] = await Promise.all([at(a), at(b)]);
@@ -301,7 +308,9 @@ async function pairSigma(src: PriceSource, a: Leg, b: Leg, now: number) {
   return memo(`sigma:${src}:${a.symbol}:${b.symbol}`, 10 * MIN, async () => {
     const from = new Date(now - 24 * HOUR);
     const rows =
-      src === "pyth"
+      src === "phoenix"
+        ? await phoenixPairBars(a, b, from.getTime(), now)
+        : src === "pyth"
         ? await sql<{ bucket: Date; pa: number; pb: number }[]>`
             with s as (
               select date_bin('5 minutes', publish_time, timestamp '2000-01-01') as bucket, symbol k, avg(price) as p
@@ -330,6 +339,33 @@ async function pairSigma(src: PriceSource, a: Leg, b: Leg, now: number) {
   });
 }
 
+/** 5-minute Phoenix mark closes of both legs, joined on bar time (for σ). */
+async function phoenixPairBars(a: Leg, b: Leg, from: number, to: number) {
+  const [xa, xb] = await Promise.all([markBars(a.phoenix!, from, to, "5m"), markBars(b.phoenix!, from, to, "5m")]);
+  const byT = new Map(xb.map((x) => [x.t, x.mark]));
+  return xa.filter((x) => byT.has(x.t)).map((x) => ({ bucket: new Date(x.t), pa: x.mark, pb: byT.get(x.t)! }));
+}
+
+/**
+ * Reference and current price of one leg. Phoenix: ref = mean final 1-minute mark over
+ * [start − 60m, start); current = live mark, or after the end the mean over [end − W, end), which
+ * is exactly what the resolver uses.
+ */
+async function legPrices(src: PriceSource, leg: Leg, start: number, end: number, now: number) {
+  if (src === "phoenix") {
+    const ref = now >= start ? ((await markTwap(leg.phoenix!, start - DUEL_REF_WINDOW, start))?.twap ?? null) : null;
+    const cur = now >= end ? ((await markTwap(leg.phoenix!, end - DUEL_END_TWAP, end))?.twap ?? null) : (await phoenixPerp(leg.phoenix!)).mark;
+    return { ref, cur, units: leg.phoenixUnits };
+  }
+  const ref = now >= start ? await priceAt(src, leg, start, 5 * MIN) : null;
+  return { ref, cur: await latestPrice(src, leg, now), units: 1 };
+}
+
+async function legSeries(src: PriceSource, leg: Leg, from: number, to: number): Promise<{ t: number; p: number }[]> {
+  if (src === "phoenix") return (await markBars(leg.phoenix!, from, to, "1m")).map((b) => ({ t: b.t, p: b.mark }));
+  return (await series(src, leg, from, to)).map((r) => ({ t: r.ts.getTime(), p: r.price_usd }));
+}
+
 async function duel(aSym: string, bSym: string, start: number, now: number, withDetail: boolean): Promise<BoardDetail> {
   const A = ALLOWLIST.find((x) => x.symbol === aSym)!;
   const B = ALLOWLIST.find((x) => x.symbol === bSym)!;
@@ -341,8 +377,8 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
     return m ?? null;
   }));
   const src = await duelSource(A, B, start, now);
-  const [refA, refB] = started ? await Promise.all([priceAt(src, A, start, 5 * MIN), priceAt(src, B, start, 5 * MIN)]) : [null, null];
-  const [curA, curB] = await Promise.all([latestPrice(src, A, now), latestPrice(src, B, now)]);
+  const [pa, pb] = await Promise.all([legPrices(src, A, start, end, now), legPrices(src, B, start, end, now)]);
+  const [refA, refB, curA, curB] = [pa.ref, pb.ref, pa.cur, pb.cur];
   const sigma = await pairSigma(src, A, B, now);
   const retA = refA && curA ? Math.log(curA / refA) : null;
   const retB = refB && curB ? Math.log(curB / refB) : null;
@@ -356,7 +392,10 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
     family: "duel",
     category: "Duels",
     title: `${A.symbol} vs ${B.symbol}: who performs better ${hhmm(start)}–${hhmm(end)} UTC?`,
-    subtitle: `Relative return, ${DUEL_HOURS}h · opens at 50% by construction · hedge legs on Phoenix perps`,
+    subtitle:
+      src === "phoenix"
+        ? `Relative return on the Phoenix mark price, ${DUEL_HOURS}h · opens at 50% by construction · hedge both legs on Phoenix`
+        : `Relative return, ${DUEL_HOURS}h · opens at 50% by construction`,
     status,
     listing: "preview",
     onchain: null,
@@ -377,28 +416,30 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
 
   const chart: ChartPoint[] = [];
   if (started && refA && refB) {
-    const [sa, sb] = await Promise.all([series(src, A, start, Math.min(now, end)), series(src, B, start, Math.min(now, end))]);
+    const [sa, sb] = await Promise.all([legSeries(src, A, start, Math.min(now, end)), legSeries(src, B, start, Math.min(now, end))]);
     let j = 0;
     for (const x of sa) {
-      while (j + 1 < sb.length && sb[j + 1]!.ts <= x.ts) j++;
+      while (j + 1 < sb.length && sb[j + 1]!.t <= x.t) j++;
       const y = sb[j];
-      if (!y || Math.abs(y.ts.getTime() - x.ts.getTime()) > 2 * MIN) continue;
-      const t = x.ts.getTime();
-      chart.push({ t: x.ts.toISOString(), p: pLive(Math.log(x.price_usd / refA) - Math.log(y.price_usd / refB), (end - t) / HOUR) });
+      if (!y || Math.abs(y.t - x.t) > 2 * MIN) continue;
+      chart.push({ t: iso(x.t), p: pLive(Math.log(x.p / refA) - Math.log(y.p / refB), (end - x.t) / HOUR) });
     }
   }
   const perps = await Promise.all([A, B].map((x) => (x.phoenix ? phoenixPerp(x.phoenix) : Promise.resolve(null))));
-  const leg = (x: Leg, m: typeof metaA, price: number | null, ref: number | null, ret: number | null, perp: PhoenixPerp | null): DuelLeg => ({
-    symbol: x.symbol, mint: x.mint, image: m?.image_url ?? null, price, ref, ret, marketCap: m?.market_cap ?? null, phoenix: x.phoenix, perp,
+  // Display prices per token (kBONK quotes 1,000 BONK); returns are unit-free.
+  const perToken = (p: number | null, units: number) => (p == null ? null : p / units);
+  const leg = (x: Leg, m: typeof metaA, lp: typeof pa, ret: number | null, perp: PhoenixPerp | null): DuelLeg => ({
+    symbol: x.symbol, mint: x.mint, image: m?.image_url ?? null, price: perToken(lp.cur, lp.units), ref: perToken(lp.ref, lp.units), ret,
+    marketCap: m?.market_cap ?? null, phoenix: x.phoenix, perp,
   });
   return {
     ...market,
     detail: {
       kind: "duel",
-      legs: [leg(A, metaA, curA, refA, retA, perps[0]!), leg(B, metaB, curB, refB, retB, perps[1]!)],
+      legs: [leg(A, metaA, pa, retA, perps[0]!), leg(B, metaB, pb, retB, perps[1]!)],
       sigmaPerSqrtH: sigma,
       chart,
-      refWindow: `${hhmm(start)}–${hhmm(start + 5 * MIN)} UTC`,
+      refWindow: src === "phoenix" ? `${hhmm(start - DUEL_REF_WINDOW)}–${hhmm(start)} UTC` : `${hhmm(start)}–${hhmm(start + 5 * MIN)} UTC`,
       priceSource: src,
     },
   };
@@ -417,10 +458,12 @@ export async function board(now = Date.now()): Promise<BoardMarket[]> {
     // rejection in it would be an unhandled rejection and take the process down.
     const duelStarts: [string, string, number][] = [];
     for (const [a, b] of DUELS) {
-      // Live block only if we recorded the reference prices at its start.
+      // Live block only if its reference prices exist (Phoenix history always has them; our own
+      // recorders only if they were running at the start).
       const A = ALLOWLIST.find((x) => x.symbol === a)!;
       const B = ALLOWLIST.find((x) => x.symbol === b)!;
-      const hasRef = (await priceAt(await duelSource(A, B, block, now), A, block, 5 * MIN)) != null;
+      const src = await duelSource(A, B, block, now);
+      const hasRef = src === "phoenix" || (await priceAt(src, A, block, 5 * MIN)) != null;
       duelStarts.push([a, b, hasRef && now < block + DUEL_HOURS * HOUR - DUEL_END_TWAP ? block : block + DUEL_HOURS * HOUR]);
     }
     const settled = await Promise.allSettled([
@@ -507,7 +550,7 @@ export function startBoardJobs() {
   every(60_000, "fillGraduationMeta", fillGraduationMeta);
   every(30_000, "recordPoolPrices", recordPoolPrices);
   if (!pythEnabled()) {
-    console.warn("Pyth recorder off: set PYTH_API_KEY (free trial at app.pyth.com). Duels use DexScreener prices for display.");
+    console.log("Pyth recorder off (no PYTH_API_KEY). Duels with Phoenix legs settle on Phoenix mark-price candles.");
     return;
   }
   every(60_000, "recordPyth", async () => void (await recordPyth()));

@@ -273,15 +273,17 @@ function DuelSections({ m, d, side }: { m: BoardDetail; d: DuelDetail; side: "ye
       <Section title="Rules">
         <div className="space-y-2 rounded-2xl border border-line p-4 text-sm leading-relaxed text-gray-600">
           <p>
-            {d.legs[0].symbol} wins if ln(TWAP<sub>end</sub>/TWAP<sub>ref</sub>) of {d.legs[0].symbol} is greater than that of {d.legs[1].symbol}. Reference =
-            prices at the start of the window ({d.refWindow}); end = mean over the last 20 minutes before {hhmm(m.window.end)} UTC. Exact tie → {d.legs[1].symbol}.
-            Resolution uses signed Pyth price updates, published as evidence.
+            {d.legs[0].symbol} wins if ln(TWAP<sub>end</sub>/TWAP<sub>ref</sub>) of {d.legs[0].symbol} is greater than that of {d.legs[1].symbol}. Reference = mean
+            price over {d.refWindow}; end = mean over the last 20 minutes before {hhmm(m.window.end)} UTC. Exact tie → {d.legs[1].symbol}.{" "}
+            {d.priceSource === "phoenix"
+              ? "Prices are the final 1-minute Phoenix perp mark-price candles (median of oracle, book and outside venues). They are public history, so anyone can re-fetch them and get the same result."
+              : d.priceSource === "pyth"
+                ? "Prices are signed Pyth updates, published as evidence."
+                : "Prices come from DexScreener and are for display only."}
           </p>
           <p className="text-gray-400">
-            Opens at 50% by construction: no momentum tilt. Live chance = Φ(spread / σ√time-left) with σ = {(d.sigmaPerSqrtH * 100).toFixed(1)}% per √hour.
-            {d.priceSource === "pyth"
-              ? "Prices on this page are the recorded Pyth updates the resolver will use."
-              : "Prices on this page come from DexScreener and are for display; the Pyth recorder is off."}
+            Opens at 50% by construction: no momentum tilt. Live chance = Φ(spread / σ√time-left) with σ = {(d.sigmaPerSqrtH * 100).toFixed(1)}% per √hour
+            {d.priceSource === "phoenix" ? " from the last 24h of 5-minute Phoenix marks." : "."}
           </p>
         </div>
       </Section>

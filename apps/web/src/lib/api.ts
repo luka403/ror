@@ -84,12 +84,15 @@ export type PulseDetail = {
   modelChart: ChartPoint[];
   graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
 };
-export type PhoenixPerp = { symbol: string; mark: number | null; fundingPct1h: number | null; fundingAt: string | null; url: string };
+export type PhoenixPerp = {
+  symbol: string; mark: number | null; oracle: number | null; fundingPct1h: number | null; fundingAt: string | null;
+  dayVolumeUsd: number | null; openInterest: number | null; url: string;
+};
 export type DuelLeg = {
   symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null;
   phoenix: string | null; perp: PhoenixPerp | null;
 };
-export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string; priceSource: "pyth" | "dexscreener" };
+export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string; priceSource: "phoenix" | "pyth" | "dexscreener" };
 export type BoardDetail = BoardMarket & { detail: PulseDetail | DuelDetail };
 
 export const pct = (p: number) => (p < 0.005 ? "<1%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);

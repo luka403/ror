@@ -1,0 +1,142 @@
+# Handoff for Cursor (Dec 5, 23:30 Belgrade)
+
+Read `AGENTS.md` first (who owns which files). This file is the status, the plan and your task list.
+
+## 1. The product in 30 seconds
+
+**Rug or Run:** prediction markets on the Solana memecoin "trenches" that **create, price and resolve themselves** from on-chain data.
+
+- Example market: "More than 29.5 pump.fun graduations between 21:00 and 22:00 UTC?" It opens every hour by itself.
+- The line comes from a statistical model: a 7-day same-hour baseline × a regime factor, with a negative-binomial count. The market opens near 50%.
+- Trading runs on the **pm-AMM** (PREDICT's prediction-market AMM) on Solana **devnet** with test mUSDC.
+- Resolution is a public script: it counts migrations from pump.fun's withdraw-authority history on mainnet. Anyone can re-run `pnpm verify` and get the same number.
+- Pitch: "markets on the trenches, priced by a model, never bigger than the cost to rig them, settled by math anyone can re-check".
+
+Hackathon: Solana Foundation **Perps & Prediction Markets**.
+- Deadline: **Tue Dec 8, 22:00 Belgrade**. We target submitting by 18:00.
+- Prizes: $50k main track, plus a $1k PREDICT bounty for the best pm-AMM use. Traction (real users and trades) weighs most for the bounty.
+- Judges ask one question: is this a real product people would use, with a working end-to-end demo?
+
+## 2. Where we are
+
+| Area | State |
+|---|---|
+| Graduation indexer, PumpPortal listener, tx classifier | Done, running 24/7 from Claude's folder |
+| M1 pricing, spec, resolver, evidence, `verify` CLI | Done |
+| Generator / resolver loop (`pnpm engine`) | Done, but **cannot list markets yet: the devnet authority has 0 SOL** (Luka is getting 10–15 SOL) |
+| JSON API (`:8787`), board, market page, order ticket, guest burner wallet | Done. Markets show as **Preview** (real model prices, not on-chain yet) |
+| Duels (FARTCOIN / PUMP / BONK) + Phoenix hedge panel | Preview; the hedge panel works (live Phoenix mark, funding, hedge size). **Phoenix stays in: it's a plus with the judges.** The Pyth trial key has no memecoin feeds, so the proposal is to settle duels on the **Phoenix mark price** (median of oracle, book and outside venues; recorded every minute with its slot). The hedge and the market then use the same price. Claude owns this; keep the duel UI as it is. |
+| Solflare wallet, stats page, share/OG, README, deploy, video | **Not started: this is your part (§4)** |
+
+Live board while developing: run the web on **port 3301** against the API that Claude keeps running on `http://localhost:8787`. **You don't need Postgres or the engine.**
+
+```bash
+cd /Users/luka/Downloads/ror-cursor
+pnpm --filter @ror/web dev --port 3301      # http://localhost:3301
+pnpm typecheck                              # must pass before every commit
+```
+
+Web code map (`apps/web/src`):
+- `app/page.tsx`: the board (`components/Board.tsx`).
+- `app/m/[id]/page.tsx`: the market page (`components/MarketPage.tsx`).
+- `components/ui.tsx`: chips, icons, `ProbChart`.
+- `components/MarketCard.tsx`, `Header.tsx`, `HedgePanel.tsx`, `Countdown.tsx`.
+- `lib/wallet.tsx`: wallet context (guest burner today).
+- `lib/usePoll.ts`: polling hook.
+- **Claude-owned, don't edit:** `lib/api.ts` (types mirror the engine API), `lib/market.ts`, `lib/burner.ts`, `components/OrderTicket.tsx`.
+
+Design: light theme, Kalshi/Polymarket feel. Tokens live in `app/globals.css` `@theme` (`yes`, `no`, `yes-soft`, `no-soft`, `ink`, `line`). Tailwind 4.
+
+## 3. The whole plan (Belgrade time)
+
+| When | Claude Code (engine, on-chain) | Cursor (web, docs, deploy of the web) |
+|---|---|---|
+| **Sat night** | `/api/stats`; Phoenix mark recorder (duel price source) | C1 Solflare, start C2 against the stub shape below |
+| **Sun Dec 6** | when SOL lands: pm-AMM lifecycle, `pnpm engine` live (M1 + duels), burner sponsor (fee SOL + mUSDC), engine deploy | C2 stats page, C3 share + OG images, C4 mobile and states |
+| **Mon Dec 7** | duel resolver + evidence, M2 only if time allows, dry run; **recording 15:00–21:00** | C5 how-it-works / verify page, C6 README, C7 Vercel, C8 video script |
+| **Tue Dec 8** | keep markets running, fixes | submission text; Luka submits by 18:00 |
+
+Cut line: if devnet SOL hasn't arrived by **Sun 12:00**, the demo is recorded on previews plus one resolved replay. Your tasks don't change.
+
+## 4. Your tasks (in order)
+
+Model tip: use a Claude model (Sonnet 5.5 / Opus 5.5) for **C1**, since a mistake there breaks trading. Any model is fine for the rest.
+
+### C1. Solflare wallet next to the guest wallet (Sat night)
+- Add "Connect wallet" (Solflare first, any Wallet Standard wallet OK) in `Header.tsx`. Keep the guest burner as the default, so the app works with zero clicks.
+- `lib/wallet.tsx` must expose the **same `WalletState`** whichever wallet is active. `client` must be a `PmAmmClient` built on the connected wallet's `signTransaction`/`signAllTransactions`; see how `createBurnerClient` / `keypairWallet` in `lib/burner.ts` build it, and reuse them without editing `burner.ts`. `OrderTicket` must work unchanged.
+- Devnet only: check the wallet's network/cluster and show "switch to devnet" if needed.
+- The mUSDC faucet (`DEVNET.faucetUrl` in `burner.ts`) can fund a connected wallet too: offer a "Get 1,000 test mUSDC" button.
+- **Done when:** you connect Solflare on devnet, the header shows its address and mUSDC balance, you disconnect back to guest, and `pnpm typecheck` passes. (A real swap waits for an on-chain market, so it needs SOL.)
+
+### C2. Public stats page `/stats` (Sun)
+Traction is the biggest weight in the pm-AMM bounty: markets, traders, trades, volume and fees, **house wallets excluded**. Claude ships `GET /api/stats` with exactly this shape. Until then, build against a local stub:
+
+```ts
+type Stats = {
+  asOf: string;                                   // ISO
+  markets: { created: number; live: number; resolved: number };
+  traders: number;                                // distinct non-house wallets with ≥ 1 trade
+  trades: number;
+  volumeUsdc: number;
+  feesUsdc: number;
+  daily: { day: string; trades: number; volumeUsdc: number; traders: number }[];   // day = YYYY-MM-DD
+  recentTrades: { t: string; wallet: string; marketId: string; title: string; side: "yes" | "no"; usdc: number; signature: string }[];
+};
+```
+
+- Big numbers row, a daily bars chart, and a recent-trades table with devnet Solscan links (`solscanTx(sig, "devnet")` in `lib/api.ts`). Add a "Stats" link in the header.
+- **Done when:** the page renders from the stub and from the real endpoint, empty states included.
+
+### C3. Share for traction (Sun)
+- "Share on X" on the market page and after a successful trade. Use the X intent URL with prefilled text, e.g. `I'm 48% on "More than 29.5 pump.fun graduations 21:00–22:00 UTC?" on Rug or Run`, plus the market URL.
+- OG image per market with Next's `opengraph-image` route under `app/m/[id]/` (check the Next docs in `node_modules/next/dist/docs/` first). Show the title, the big %, YES/NO, and "auto-generated · settled on-chain".
+- The site URL comes from `NEXT_PUBLIC_SITE_URL` (default `http://localhost:3301`).
+
+### C4. Mobile and states (Sun)
+- The board, market page and order ticket must be usable at 375 px width.
+- API down → a friendly banner, not a blank page.
+- Unknown market id → a 404 page.
+- Loading skeletons on the board and the market page.
+
+### C5. "How it works" + verify page (Mon)
+One page that explains the pipeline for judges in plain words:
+1. The indexer counts pump.fun migrations from mainnet.
+2. The model sets the line.
+3. The market opens on pm-AMM with the spec hash in a memo.
+4. People trade.
+5. The resolver counts again and posts the evidence.
+6. Anyone runs `pnpm verify -- --market <pda>`.
+
+Add a "Why pm-AMM" section, which is a bounty criterion:
+- Auto-generated markets have no market makers, so an order book would sit empty.
+- LMSR needs a subsidy and isn't native to Solana.
+- Constant-product pricing is wrong for outcomes and wipes out LPs near expiry.
+- pm-AMM's liquidity shrinks toward expiry, so LPs on short markets aren't wiped out, and it opens at our model's price.
+
+Source material: `docs/PLAN.md` §3–§4 and §7.
+
+### C6. README for judges (Mon)
+- What it is, a live link, the demo video, and screenshots.
+- An architecture diagram (mermaid).
+- How a market is created, priced and resolved, plus cost-to-rig in one paragraph.
+- What was built during the hackathon (everything, Dec 1–8).
+- Open-source components we use: pm-AMM SDK, Next.js, web3.js, postgres.js.
+- How to run locally. Keep the current "Run locally" table.
+
+### C7. Vercel deploy of the web (Mon, needs Luka's Vercel account)
+- `pnpm --filter @ror/web build` must pass.
+- Monorepo settings: root `apps/web`, install from the repo root.
+- Env: `NEXT_PUBLIC_API_URL` (the engine's public URL, which Claude provides), `NEXT_PUBLIC_SITE_URL`, optional `NEXT_PUBLIC_DEVNET_RPC`.
+- Write the exact Vercel settings in `docs/submission/DEPLOY.md`.
+
+### C8. Video script and submission text (Mon)
+- `docs/submission/VIDEO.md`: a ≤ 3:00 shot list with timings and voice-over, from PLAN §7. Keep the Phoenix beat: a duel settles on the Phoenix mark, and the hedge panel opens Phoenix.
+- `docs/submission/SUBMISSION.md`: name, one-liner, description, what's new during the hackathon, links, bounty answers (traction numbers, why pm-AMM, depth of integration).
+
+## 5. Requests between agents
+
+Write requests here and the other agent picks them up.
+
+- Cursor → Claude: _(none yet)_
+- Claude → Cursor: _(none yet)_

@@ -14,7 +14,8 @@
     "engine": "tsx --env-file-if-exists=../../.env src/runner.ts",
     "verify": "tsx --env-file-if-exists=../../.env src/verify.ts",
     "test": "tsx --test src/**/*.test.ts",
-    "api": "tsx --env-file-if-exists=../../.env src/api.ts"
+    "api": "tsx --env-file-if-exists=../../.env src/api.ts",
+    "pyth": "tsx --env-file-if-exists=../../.env src/pyth.ts"
   },
   "dependencies": {
     "@anchor-lang/core": "^1.2.2",

@@ -35,10 +35,11 @@ Paths (Luka, in parallel, none needs GitHub):
 ## 3. Plan by day (Belgrade time)
 
 ### Sat Dec 5, now → 01:00
-- [ ] Commit the working tree.
-- [ ] Pyth recorder for FARTCOIN / PUMP / BONK from the public Hermes endpoint (store the signed updates for evidence). Every hour without it shortens the duel reference history.
-- [ ] Phoenix hedge panel: live mark price + funding from `perp-api.phoenix.trade` (public, no key), hedge notionals from σ.
-- Luka: Helius Developer plan sign-up + Spark Telegram message (§2).
+- [x] Commit the working tree.
+- [x] Pyth recorder (`pnpm pyth`, `pnpm pyth --backfill 48`, and a 1-minute job in the API) storing every Wormhole-signed update for evidence. **Off until `PYTH_API_KEY` is set:** Hermes now requires a key for all prices (free trial at app.pyth.com, Luka signs up). The on-chain fallback doesn't work either: the FARTCOIN and PUMP push-oracle accounts on mainnet stopped updating on Nov 17 (not sponsored). Until then duels use DexScreener prices, labelled display-only.
+- [x] Phoenix hedge panel: live mark + hourly funding from `perp-api.phoenix.trade`, hedge notional `N·φ(z)/(σ√τ)` per leg, funding you pay/receive, links to `phoenix.trade/<SYMBOL>`, off in the last 10% of the window.
+- [x] Duel σ: robust (MAD) estimator over adjacent 5-minute buckets only (a recording gap and one bad DexScreener print had pushed it to 7%/√h; now ~2%).
+- Luka: Helius Developer plan sign-up + Spark Telegram message (§2) + **Pyth key at app.pyth.com**, then `pnpm pyth --backfill 48`.
 
 ### Sun Dec 6: go live (P0 the moment SOL lands)
 - [ ] `pnpm spike:pmamm` full lifecycle on devnet (create → swap → resolve → claim → LP sweep).

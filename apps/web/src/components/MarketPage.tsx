@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { Countdown } from "./Countdown";
 import { OrderTicket } from "./OrderTicket";
+import { HedgePanel } from "./HedgePanel";
 import { ListingChip, MarketGlyph, ProbChart, StatusChip, TokenIcon, YesNo } from "./ui";
 
 const hhmm = (iso: string) => iso.slice(11, 16);
@@ -130,7 +131,7 @@ export function MarketPage({ id }: { id: string }) {
           </div>
         </section>
 
-        {m.detail.kind === "pulse" ? <PulseSections m={m} d={m.detail} /> : <DuelSections m={m} d={m.detail} />}
+        {m.detail.kind === "pulse" ? <PulseSections m={m} d={m.detail} /> : <DuelSections m={m} d={m.detail} side={side} />}
       </div>
 
       <aside className="lg:sticky lg:top-6 lg:self-start">
@@ -230,7 +231,7 @@ function PulseSections({ m, d }: { m: BoardDetail; d: PulseDetail }) {
   );
 }
 
-function DuelSections({ m, d }: { m: BoardDetail; d: DuelDetail }) {
+function DuelSections({ m, d, side }: { m: BoardDetail; d: DuelDetail; side: "yes" | "no" }) {
   return (
     <>
       <Section title="The legs">
@@ -253,19 +254,21 @@ function DuelSections({ m, d }: { m: BoardDetail; d: DuelDetail }) {
                   )}
                 </div>
               </div>
-              {l.phoenix && (
-                <a
-                  href="https://phoenix.trade"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="mt-3 block rounded-lg bg-gray-50 px-3 py-2 text-xs font-medium text-gray-600 hover:bg-gray-100"
-                >
-                  Hedge this leg: {l.phoenix}-PERP on Phoenix →
-                </a>
+              {l.perp && (
+                <div className="mt-3 flex justify-between rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-500">
+                  <span>{l.perp.symbol}-PERP on Phoenix</span>
+                  <span className="tabular-nums">
+                    mark {l.perp.mark != null ? `$${l.perp.mark.toPrecision(4)}` : "–"}
+                    {l.perp.fundingPct1h != null && ` · ${l.perp.fundingPct1h >= 0 ? "+" : ""}${l.perp.fundingPct1h.toFixed(4)}%/h`}
+                  </span>
+                </div>
               )}
             </div>
           ))}
         </div>
+      </Section>
+      <Section title="Hedge on Phoenix">
+        <HedgePanel m={m} d={d} side={side} />
       </Section>
       <Section title="Rules">
         <div className="space-y-2 rounded-2xl border border-line p-4 text-sm leading-relaxed text-gray-600">
@@ -276,7 +279,9 @@ function DuelSections({ m, d }: { m: BoardDetail; d: DuelDetail }) {
           </p>
           <p className="text-gray-400">
             Opens at 50% by construction: no momentum tilt. Live chance = Φ(spread / σ√time-left) with σ = {(d.sigmaPerSqrtH * 100).toFixed(1)}% per √hour.
-            Spot prices on this page are for display.
+            {d.priceSource === "pyth"
+              ? "Prices on this page are the recorded Pyth updates the resolver will use."
+              : "Prices on this page come from DexScreener and are for display; the Pyth recorder is off."}
           </p>
         </div>
       </Section>

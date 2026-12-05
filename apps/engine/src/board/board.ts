@@ -15,6 +15,8 @@ import { priceM1, type M1Price } from "../m1/model.ts";
 import { NegBin } from "../m1/negbin.ts";
 import { COST_PER_GRADUATION_USD } from "../m1/spec.ts";
 import { fetchTokens, type DexToken } from "./dexscreener.ts";
+import { phoenixPerp, type PhoenixPerp } from "./phoenix.ts";
+import { backfillPyth, pythEnabled, recordPyth } from "../pyth/recorder.ts";
 import { poolState } from "./pool.ts";
 
 const MIN = 60_000;
@@ -61,8 +63,11 @@ export type PulseDetail = {
   modelChart: ChartPoint[];
   graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
 };
-export type DuelLeg = { symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null; phoenix: string | null };
-export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string };
+export type DuelLeg = {
+  symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null;
+  phoenix: string | null; perp: PhoenixPerp | null;
+};
+export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string; priceSource: "pyth" | "dexscreener" };
 export type BoardDetail = BoardMarket & { detail: PulseDetail | DuelDetail };
 
 // ---------------------------------------------------------------- small helpers
@@ -250,30 +255,77 @@ const DUEL_HOURS = 4;
 const DUEL_END_TWAP = 20 * MIN; // trading stops at T − W (PLAN §4 M3)
 const DEFAULT_SIGMA = 0.016; // ln-ratio σ per √hour until we have recorded history
 
-async function priceAt(mint: string, t: number, toleranceMs: number) {
-  const [r] = await sql<{ price_usd: number; ts: Date }[]>`
-    select price_usd, ts from price_samples where mint = ${mint} and ts >= ${new Date(t)} and ts < ${new Date(t + toleranceMs)} order by ts limit 1`;
-  return r?.price_usd ?? null;
+/** Where a duel's prices come from: signed Pyth updates when recorded, DexScreener (display only) otherwise. */
+type PriceSource = "pyth" | "dexscreener";
+type Leg = (typeof ALLOWLIST)[number];
+
+async function priceAt(src: PriceSource, leg: Leg, t: number, toleranceMs: number) {
+  const [r] =
+    src === "pyth"
+      ? await sql<{ p: number }[]>`
+          select price p from pyth_samples where symbol = ${leg.symbol} and publish_time >= ${new Date(t)} and publish_time < ${new Date(t + toleranceMs)}
+          order by publish_time limit 1`
+      : await sql<{ p: number }[]>`
+          select price_usd p from price_samples where mint = ${leg.mint} and ts >= ${new Date(t)} and ts < ${new Date(t + toleranceMs)} order by ts limit 1`;
+  return r?.p ?? null;
 }
 
-async function series(mint: string, from: number, to: number) {
-  return sql<{ ts: Date; price_usd: number }[]>`
-    select ts, price_usd from price_samples where mint = ${mint} and ts >= ${new Date(from)} and ts < ${new Date(to)} order by ts`;
+async function latestPrice(src: PriceSource, leg: Leg, now: number) {
+  const [r] =
+    src === "pyth"
+      ? await sql<{ p: number }[]>`
+          select price p from pyth_samples where symbol = ${leg.symbol} and publish_time > ${new Date(now - 5 * MIN)} order by publish_time desc limit 1`
+      : await sql<{ p: number | null }[]>`select price_usd p from token_meta where mint = ${leg.mint}`;
+  return r?.p ?? null;
 }
 
-/** σ of ln(A/B) per √hour from the last 24 h of 5-minute samples. */
-async function pairSigma(a: string, b: string, now: number) {
-  return memo(`sigma:${a}:${b}`, 10 * MIN, async () => {
-    const rows = await sql<{ bucket: Date; pa: number; pb: number }[]>`
-      with s as (
-        select date_bin('5 minutes', ts, timestamp '2000-01-01') as bucket, mint, avg(price_usd) as p
-        from price_samples where mint in (${a}, ${b}) and ts >= ${new Date(now - 24 * HOUR)} group by 1, 2)
-      select x.bucket, x.p as pa, y.p as pb from s x join s y on x.bucket = y.bucket and x.mint = ${a} and y.mint = ${b} order by 1`;
-    if (rows.length < 36) return DEFAULT_SIGMA; // < 3 h of history
-    const r = rows.map((x) => Math.log(x.pa / x.pb));
-    const d = r.slice(1).map((v, i) => v - r[i]!);
-    const mean = d.reduce((s, v) => s + v, 0) / d.length;
-    const sd5 = Math.sqrt(d.reduce((s, v) => s + (v - mean) ** 2, 0) / (d.length - 1));
+async function series(src: PriceSource, leg: Leg, from: number, to: number) {
+  return src === "pyth"
+    ? sql<{ ts: Date; price_usd: number }[]>`
+        select publish_time ts, price price_usd from pyth_samples where symbol = ${leg.symbol} and publish_time >= ${new Date(from)} and publish_time < ${new Date(to)}
+        order by publish_time`
+    : sql<{ ts: Date; price_usd: number }[]>`
+        select ts, price_usd from price_samples where mint = ${leg.mint} and ts >= ${new Date(from)} and ts < ${new Date(to)} order by ts`;
+}
+
+/** Pyth if both legs have a recorded sample at the reference time (or, before the start, a fresh one). */
+async function duelSource(a: Leg, b: Leg, start: number, now: number): Promise<PriceSource> {
+  if (!pythEnabled()) return "dexscreener";
+  const at = (l: Leg) => (now >= start ? priceAt("pyth", l, start, 5 * MIN) : latestPrice("pyth", l, now));
+  const [pa, pb] = await Promise.all([at(a), at(b)]);
+  return pa != null && pb != null ? "pyth" : "dexscreener";
+}
+
+/** σ of ln(A/B) per √hour from the last 24 h of 5-minute buckets. */
+async function pairSigma(src: PriceSource, a: Leg, b: Leg, now: number) {
+  return memo(`sigma:${src}:${a.symbol}:${b.symbol}`, 10 * MIN, async () => {
+    const from = new Date(now - 24 * HOUR);
+    const rows =
+      src === "pyth"
+        ? await sql<{ bucket: Date; pa: number; pb: number }[]>`
+            with s as (
+              select date_bin('5 minutes', publish_time, timestamp '2000-01-01') as bucket, symbol k, avg(price) as p
+              from pyth_samples where symbol in (${a.symbol}, ${b.symbol}) and publish_time >= ${from} group by 1, 2)
+            select x.bucket, x.p as pa, y.p as pb from s x join s y on x.bucket = y.bucket and x.k = ${a.symbol} and y.k = ${b.symbol} order by 1`
+        : await sql<{ bucket: Date; pa: number; pb: number }[]>`
+            with s as (
+              select date_bin('5 minutes', ts, timestamp '2000-01-01') as bucket, mint k, avg(price_usd) as p
+              from price_samples where mint in (${a.mint}, ${b.mint}) and ts >= ${from} group by 1, 2)
+            select x.bucket, x.p as pa, y.p as pb from s x join s y on x.bucket = y.bucket and x.k = ${a.mint} and y.k = ${b.mint} order by 1`;
+    // Only steps between adjacent 5-minute buckets: a recording gap is not a 5-minute move.
+    const d: number[] = [];
+    for (let i = 1; i < rows.length; i++)
+      if (rows[i]!.bucket.getTime() - rows[i - 1]!.bucket.getTime() === 5 * MIN)
+        d.push(Math.log(rows[i]!.pa / rows[i]!.pb) - Math.log(rows[i - 1]!.pa / rows[i - 1]!.pb));
+    if (d.length < 36) return DEFAULT_SIGMA; // < 3 h of history
+    // Robust σ (1.4826 · MAD): one bad print that jumps and snaps back must not double the hedge size.
+    const median = (xs: number[]) => {
+      const s = [...xs].sort((x, y) => x - y);
+      const m = s.length >> 1;
+      return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
+    };
+    const mid = median(d);
+    const sd5 = 1.4826 * median(d.map((v) => Math.abs(v - mid)));
     return Math.max(0.004, sd5 * Math.sqrt(12));
   });
 }
@@ -288,9 +340,10 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
     const [m] = await sql<{ image_url: string | null; price_usd: number | null; market_cap: number | null }[]>`select image_url, price_usd, market_cap from token_meta where mint = ${x.mint}`;
     return m ?? null;
   }));
-  const [refA, refB] = started ? await Promise.all([priceAt(A.mint, start, 5 * MIN), priceAt(B.mint, start, 5 * MIN)]) : [null, null];
-  const [curA, curB] = [metaA?.price_usd ?? null, metaB?.price_usd ?? null];
-  const sigma = await pairSigma(A.mint, B.mint, now);
+  const src = await duelSource(A, B, start, now);
+  const [refA, refB] = started ? await Promise.all([priceAt(src, A, start, 5 * MIN), priceAt(src, B, start, 5 * MIN)]) : [null, null];
+  const [curA, curB] = await Promise.all([latestPrice(src, A, now), latestPrice(src, B, now)]);
+  const sigma = await pairSigma(src, A, B, now);
   const retA = refA && curA ? Math.log(curA / refA) : null;
   const retB = refB && curB ? Math.log(curB / refB) : null;
   const leftH = Math.max(0, (end - Math.max(now, start)) / HOUR);
@@ -324,7 +377,7 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
 
   const chart: ChartPoint[] = [];
   if (started && refA && refB) {
-    const [sa, sb] = await Promise.all([series(A.mint, start, Math.min(now, end)), series(B.mint, start, Math.min(now, end))]);
+    const [sa, sb] = await Promise.all([series(src, A, start, Math.min(now, end)), series(src, B, start, Math.min(now, end))]);
     let j = 0;
     for (const x of sa) {
       while (j + 1 < sb.length && sb[j + 1]!.ts <= x.ts) j++;
@@ -334,12 +387,20 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
       chart.push({ t: x.ts.toISOString(), p: pLive(Math.log(x.price_usd / refA) - Math.log(y.price_usd / refB), (end - t) / HOUR) });
     }
   }
-  const leg = (x: (typeof ALLOWLIST)[number], m: typeof metaA, ref: number | null, ret: number | null): DuelLeg => ({
-    symbol: x.symbol, mint: x.mint, image: m?.image_url ?? null, price: m?.price_usd ?? null, ref, ret, marketCap: m?.market_cap ?? null, phoenix: x.phoenix,
+  const perps = await Promise.all([A, B].map((x) => (x.phoenix ? phoenixPerp(x.phoenix) : Promise.resolve(null))));
+  const leg = (x: Leg, m: typeof metaA, price: number | null, ref: number | null, ret: number | null, perp: PhoenixPerp | null): DuelLeg => ({
+    symbol: x.symbol, mint: x.mint, image: m?.image_url ?? null, price, ref, ret, marketCap: m?.market_cap ?? null, phoenix: x.phoenix, perp,
   });
   return {
     ...market,
-    detail: { kind: "duel", legs: [leg(A, metaA, refA, retA), leg(B, metaB, refB, retB)], sigmaPerSqrtH: sigma, chart, refWindow: `${hhmm(start)}–${hhmm(start + 5 * MIN)} UTC` },
+    detail: {
+      kind: "duel",
+      legs: [leg(A, metaA, curA, refA, retA, perps[0]!), leg(B, metaB, curB, refB, retB, perps[1]!)],
+      sigmaPerSqrtH: sigma,
+      chart,
+      refWindow: `${hhmm(start)}–${hhmm(start + 5 * MIN)} UTC`,
+      priceSource: src,
+    },
   };
 }
 
@@ -358,7 +419,8 @@ export async function board(now = Date.now()): Promise<BoardMarket[]> {
     for (const [a, b] of DUELS) {
       // Live block only if we recorded the reference prices at its start.
       const A = ALLOWLIST.find((x) => x.symbol === a)!;
-      const hasRef = (await priceAt(A.mint, block, 5 * MIN)) != null;
+      const B = ALLOWLIST.find((x) => x.symbol === b)!;
+      const hasRef = (await priceAt(await duelSource(A, B, block, now), A, block, 5 * MIN)) != null;
       duelStarts.push([a, b, hasRef && now < block + DUEL_HOURS * HOUR - DUEL_END_TWAP ? block : block + DUEL_HOURS * HOUR]);
     }
     const settled = await Promise.allSettled([
@@ -444,4 +506,14 @@ export function startBoardJobs() {
   every(30_000, "recordPrices", recordPrices);
   every(60_000, "fillGraduationMeta", fillGraduationMeta);
   every(30_000, "recordPoolPrices", recordPoolPrices);
+  if (!pythEnabled()) {
+    console.warn("Pyth recorder off: set PYTH_API_KEY (free trial at app.pyth.com). Duels use DexScreener prices for display.");
+    return;
+  }
+  every(60_000, "recordPyth", async () => void (await recordPyth()));
+  // σ needs ≥ 3 h of 5-minute history: fill the last 48 h once if we have less than a day.
+  void (async () => {
+    const [r] = await sql<{ n: number }[]>`select count(distinct date_trunc('hour', publish_time))::int n from pyth_samples where publish_time > now() - interval '48 hours'`;
+    if ((r?.n ?? 0) < 24) console.log(`pyth backfill: ${await backfillPyth(48)} samples`);
+  })().catch((e) => console.error("pyth backfill:", (e as Error).message));
 }

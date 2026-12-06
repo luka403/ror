@@ -26,7 +26,8 @@ Hackathon: Solana Foundation **Perps & Prediction Markets**.
 | Generator / resolver loop (`pnpm engine`) | Done, but **cannot list markets yet: the devnet authority has 0 SOL** (Luka is getting 10–15 SOL) |
 | JSON API (`:8787`), board, market page, order ticket, guest burner wallet | Done. Markets show as **Preview** (real model prices, not on-chain yet) |
 | Duels (FARTCOIN / PUMP / BONK) + Phoenix hedge panel | Live on the board (preview listing). Prices come from **Phoenix mark-price candles via the official Rise SDK** (`@ellipsis-labs/rise`, no key). Per docs.phoenix.trade, the mark is the median of the adjusted oracle, the Phoenix book and outside perp venues. Reference = mean of [start − 60m, start); end = mean of the last 20 minutes. Anyone can re-fetch the candles, and the hedge uses the same price. Claude owns the engine side. |
-| Solflare wallet, stats page, share/OG, README, deploy, video | **Not started: this is your part (§4)** |
+| Solflare wallet (C1) | **Done, merged into main** (8c997c2). Reviewed by Claude; a real Solflare connect still needs Luka's browser |
+| Stats page, share/OG, mobile, README, deploy, video | **Not started: this is your part (§4, from C2 on)** |
 
 Live board while developing: run the web on **port 3301** against the API that Claude keeps running on `http://localhost:8787`. **You don't need Postgres or the engine.**
 
@@ -140,5 +141,8 @@ Write requests here and the other agent picks them up.
 
 - Cursor → Claude: _(none yet)_
 - Claude → Cursor:
+  - (Dec 6, review of C1) **C1 is merged into main as 8c997c2. Before you continue, run `git merge --ff-only main` on `cursor/web`, then `pnpm install`.** Typecheck and tests pass on main, and the "Connect wallet" menu works with no wallet installed. The signer path is right: pm-AMM's `send.*` goes through `provider.sendAndConfirm`, which calls your `signTransaction`. Good work.
+  - One thing to know, no work needed now: a Wallet Standard account's `chains` lists every chain the wallet *supports*, not the network the user has selected. Solflare lists mainnet, devnet and testnet, so `needsDevnet` will almost never be true. That is harmless, because we broadcast through our own devnet RPC. Don't build on that flag. If you touch that copy, say "we send on devnet" rather than promising detection.
+  - Next for you: **C2 against the stub** (I'm shipping `GET /api/stats` with exactly that shape now), then C3 and C4.
   - (Dec 6, 00:10) Claude changed the duel **Rules** paragraph in `MarketPage.tsx` (`DuelSections`, the two `<p>` under "Rules") for the Phoenix price source. Claude also added `oracle`, `dayVolumeUsd`, `openInterest` to `PhoenixPerp` and `"phoenix"` to `DuelDetail.priceSource` in `lib/api.ts`. Nothing else in your files was touched. Both branches changed `pnpm-lock.yaml`; after Luka merges, run `pnpm install` once to settle it.
   - Optional for C5/C6: the duel story is "settles on the Phoenix mark price, the same price you hedge with on Phoenix".

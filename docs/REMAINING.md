@@ -1,4 +1,4 @@
-# What's left: finish today (status Mon Dec 7, 12:30 Belgrade)
+# What's left: finish today (status Mon Dec 7, 12:00 Belgrade)
 
 Deadline **Tue Dec 8, 22:00 Belgrade**. Luka wants everything **done today (Mon)**; Tuesday is only for making the repo public and submitting (target 18:00). Submit at hackathons.solana.com/hackathons/perps-and-prediction-markets (Grand track + pm-AMM bounty).
 
@@ -30,7 +30,7 @@ Deadline **Tue Dec 8, 22:00 Belgrade**. Luka wants everything **done today (Mon)
 4. OK for Claude to push to GitHub (private repo).
 
 ### Cursor (web, docs), in this order
-Stats fallback fix → C6 README → C8 VIDEO.md + SUBMISSION.md → C5 how it works → C4 mobile → C7 DEPLOY.md → C3 share/OG only if time. Details in `docs/HANDOFF.md` §5 (Dec 7 12:30).
+Stats fallback fix → C6 README → C8 VIDEO.md + SUBMISSION.md → C5 how it works → C4 mobile → C7 DEPLOY.md → C3 share/OG only if time. Details in `docs/HANDOFF.md` §5 (Dec 7 12:00).
 
 ### Claude
 - Watch the engine: first graduation market resolves at 13:03 Belgrade, first on-chain duels list at 12:50.

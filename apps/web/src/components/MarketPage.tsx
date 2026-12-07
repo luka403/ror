@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import { useState } from "react";
 import { usePoll } from "@/lib/usePoll";
 import {
@@ -17,6 +18,7 @@ import { OrderTicket } from "./OrderTicket";
 import { TrackRecordTable } from "./TrackRecord";
 import { HedgePanel } from "./HedgePanel";
 import { ListingChip, MarketGlyph, ProbChart, StatusChip, TokenIcon, YesNo } from "./ui";
+import { xIntent } from "@/lib/share";
 
 const hhmm = (iso: string) => iso.slice(11, 16);
 
@@ -25,8 +27,17 @@ export function MarketPage({ id }: { id: string }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [side, setSide] = useState<"yes" | "no">("yes");
 
-  if (error && !m) return <main className="mx-auto max-w-6xl px-5 py-10 text-gray-500">Market not found ({error}).</main>;
-  if (!m) return <main className="mx-auto max-w-6xl px-5 py-10"><div className="h-96 animate-pulse rounded-3xl bg-gray-100" /></main>;
+  if (error && !m) {
+    if (error.includes("HTTP 404")) notFound();
+    return (
+      <main className="mx-auto max-w-6xl px-5 py-10">
+        <p className="rounded-xl bg-amber-50 p-4 text-sm leading-relaxed text-amber-800">
+          The engine is offline, so this market can't load. Leave the tab open; it fills in when the API is back.
+        </p>
+      </main>
+    );
+  }
+  if (!m) return <MarketSkeleton />;
 
   const rows = m.family === "pulse" ? [...m.outcomes].sort((a, b) => (a.line ?? 0) - (b.line ?? 0)) : m.outcomes;
   const primary = m.outcomes.find((o) => o.primary) ?? m.outcomes[0]!;
@@ -55,6 +66,14 @@ export function MarketPage({ id }: { id: string }) {
                   )}
                 </span>
                 {m.seedUsdc ? <span>Pool {m.seedUsdc} mUSDC</span> : null}
+                <a
+                  href={xIntent(m.title, pct(primary.yes), `/m/${m.id}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-ink underline decoration-gray-300 underline-offset-2 hover:decoration-ink"
+                >
+                  Share on X
+                </a>
               </div>
             </div>
           </div>
@@ -91,15 +110,15 @@ export function MarketPage({ id }: { id: string }) {
         </div>
 
         <section>
-          <div className="mb-2 flex text-xs font-medium uppercase tracking-wider text-gray-400">
+          <div className="mb-2 hidden text-xs font-medium uppercase tracking-wider text-gray-400 sm:flex">
             <span className="flex-1">Outcome</span>
             <span className="w-20 text-right">Chance</span>
             <span className="w-56" />
           </div>
           <div className="divide-y divide-line rounded-2xl border border-line">
             {rows.map((o) => (
-              <div key={o.key} className={`flex items-center gap-3 px-4 py-3.5 ${o.key === outcome.key ? "bg-gray-50" : ""}`}>
-                <div className="flex-1">
+              <div key={o.key} className={`flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center ${o.key === outcome.key ? "bg-gray-50" : ""}`}>
+                <div className="min-w-0 flex-1">
                   <div className={`font-semibold ${o.primary ? "text-ink" : "text-gray-700"}`}>{o.label}</div>
                   <div className="text-xs text-gray-400">
                     {m.family === "duel"
@@ -112,8 +131,8 @@ export function MarketPage({ id }: { id: string }) {
                     {o.open != null ? ` · opened ${pct(o.open)}` : ""}
                   </div>
                 </div>
-                <div className="w-20 text-right text-xl font-bold tabular-nums">{pct(o.yes)}</div>
-                <div className="flex w-56 gap-2">
+                <div className="text-xl font-bold tabular-nums sm:w-20 sm:text-right">{pct(o.yes)}</div>
+                <div className="flex w-full gap-2 sm:w-56">
                   {(["yes", "no"] as const).map((s) => (
                     <button
                       key={s}
@@ -138,6 +157,20 @@ export function MarketPage({ id }: { id: string }) {
       <aside className="lg:sticky lg:top-6 lg:self-start">
         <OrderTicket m={m} outcome={outcome} side={side} onSide={setSide} />
       </aside>
+    </main>
+  );
+}
+
+function MarketSkeleton() {
+  return (
+    <main className="mx-auto grid max-w-6xl gap-8 px-5 py-8 lg:grid-cols-[1fr_340px]">
+      <div className="space-y-6">
+        <div className="h-4 w-32 animate-pulse rounded bg-gray-100" />
+        <div className="h-16 animate-pulse rounded-2xl bg-gray-100" />
+        <div className="h-72 animate-pulse rounded-2xl bg-gray-100" />
+        <div className="h-40 animate-pulse rounded-2xl bg-gray-100" />
+      </div>
+      <div className="h-80 animate-pulse rounded-2xl bg-gray-100" />
     </main>
   );
 }

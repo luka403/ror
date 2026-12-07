@@ -1,0 +1,4 @@
+{
+  "installCommand": "cd ../.. && pnpm install --filter @ror/web...",
+  "buildCommand": "cd ../.. && pnpm --filter @ror/web build"
+}

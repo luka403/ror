@@ -3,7 +3,8 @@
 // same ticket with live model prices but can't be submitted yet.
 import { useState } from "react";
 import { PublicKey } from "@solana/web3.js";
-import { cents, solscanAccount, solscanTx, shortKey, type BoardMarket, type Outcome } from "@/lib/api";
+import { cents, pct, solscanAccount, solscanTx, shortKey, type BoardMarket, type Outcome } from "@/lib/api";
+import { xIntent } from "@/lib/share";
 import { quoteBuy, useMarketState } from "@/lib/market";
 import { useWallet } from "@/lib/wallet";
 
@@ -140,6 +141,16 @@ export function OrderTicket({ m, outcome, side, onSide }: { m: BoardMarket; outc
           {msg.sig && (
             <a className="ml-1 underline" href={solscanTx(msg.sig, "devnet")} target="_blank" rel="noreferrer">
               view tx
+            </a>
+          )}
+          {msg.ok && (
+            <a
+              className="ml-2 font-semibold underline"
+              href={xIntent(m.title, pct(price), `/m/${m.id}`)}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Share on X
             </a>
           )}
         </p>

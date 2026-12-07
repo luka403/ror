@@ -29,8 +29,9 @@ export function StatsPage() {
     setSample(new URLSearchParams(window.location.search).has("sample"));
   }, []);
 
+  // Offline shows an error, never sample numbers: a judge must not read fake traction as real.
   const offline = !live.data && !!live.error;
-  const showingSample = sample || offline;
+  const showingSample = sample;
   const stats = showingSample ? STATS_STUB : live.data;
   const noTrades = !!stats && stats.trades === 0 && stats.recentTrades.length === 0;
 
@@ -46,13 +47,15 @@ export function StatsPage() {
 
       {showingSample && (
         <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
-          {offline && !sample
-            ? `Engine API unreachable (${live.error}). These numbers are a sample, not live traction.`
-            : "Sample data, not live traction. Open /stats without ?sample=1 for the engine's numbers."}
+          Sample data, not live traction. Open /stats without ?sample=1 for the engine&apos;s numbers.
         </p>
       )}
 
-      {!stats ? (
+      {offline && !showingSample ? (
+        <p className="rounded-xl bg-no-soft p-4 text-sm text-no">
+          Engine API unreachable ({live.error}). Live numbers will appear when it is back.
+        </p>
+      ) : !stats ? (
         <StatsSkeleton />
       ) : (
         <>

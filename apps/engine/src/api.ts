@@ -8,11 +8,13 @@
 //   GET /api/hourly?hours=48        hourly graduation counts (chart)
 //   GET /api/board                  every listed + preview market with live probabilities
 //   GET /api/board/:id              one board market with chart, model breakdown and legs
+//   GET /api/stats                  traction: markets, traders, trades, volume, fees (house wallets excluded)
 import { createServer, type ServerResponse } from "node:http";
 import { sql } from "./db/client.ts";
 import { coverage, hourlyCounts, UNIVERSES, windowCount } from "./m1/counts.ts";
 import { quoteLabel } from "@ror/shared";
 import { board, boardMarket, startBoardJobs } from "./board/board.ts";
+import { stats, syncMarketTxs } from "./stats/trades.ts";
 
 const PORT = Number(process.env.API_PORT ?? 8787);
 const HOUR = 3_600_000;
@@ -104,6 +106,8 @@ createServer(async (req, res) => {
           return b ? send(res, 200, b) : send(res, 404, { error: "unknown market" });
         }
         return send(res, 200, await board());
+      case "stats":
+        return send(res, 200, await stats());
       case "hourly":
         return send(res, 200, await hourly(Math.min(24 * 8, Number(url.searchParams.get("hours") ?? 48))));
       default:
@@ -116,3 +120,17 @@ createServer(async (req, res) => {
 }).listen(PORT, () => console.log(`api on http://localhost:${PORT}/api/health`));
 
 startBoardJobs();
+
+// Devnet transactions on our markets, every 30 s, for /api/stats. One run at a time.
+let syncing = false;
+setInterval(async () => {
+  if (syncing) return;
+  syncing = true;
+  try {
+    await syncMarketTxs();
+  } catch (e) {
+    console.error(`syncMarketTxs: ${(e as Error).message}`);
+  } finally {
+    syncing = false;
+  }
+}, 30_000);

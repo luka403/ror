@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
-import { i80f48ToNumber, priceFromReserves, estimateSwapOutput } from "@pm-amm/sdk/math";
+import { i80f48ToNumber, estimateSwapOutput, capitalPhi, phi } from "@pm-amm/sdk/math";
 import type { PmAmmClient } from "@pm-amm/sdk";
 import { useWallet } from "./wallet";
 
@@ -18,6 +18,21 @@ export type MarketState = {
   position: { yes: number; no: number } | null;
 };
 
+/**
+ * Stored reserves sit on the curve for L_eff at lastAccrualTs, not at now. Before a swap the program
+ * accrues: price (u = (y − x) / L) stays, reserves move onto the curve for L_eff at now. Do the same
+ * here, or estimateSwapOutput (which assumes the reserves fit lEff) can overquote by 5×, and the
+ * min-out we derive from it makes every swap fail. Checked against a real devnet swap: 2.196829
+ * quoted vs 2.196832 received.
+ */
+export function accrue(x: number, y: number, lZero: number, endTs: number, lastAccrualTs: number, now: number) {
+  const lAcc = lZero * Math.sqrt(Math.max(endTs - lastAccrualTs, 1));
+  const lEff = lZero * Math.sqrt(Math.max(endTs - now, 1));
+  const u = (y - x) / lAcc;
+  const yNow = lEff * (u * capitalPhi(u) + phi(u));
+  return { x: yNow - u * lEff, y: yNow, lEff, price: capitalPhi(u) };
+}
+
 export function quoteBuy(s: MarketState, side: "yes" | "no", usdc: number) {
   // estimateSwapOutput is fee-unaware: 2% of the USDC leg goes to fees first.
   const est = estimateSwapOutput(s.reserveYes, s.reserveNo, s.lEff, usdc * 1e6 * 0.98, side);
@@ -29,9 +44,14 @@ async function readState(client: PmAmmClient, market: PublicKey, owner: PublicKe
   if (!m) return null;
   const now = Math.floor(Date.now() / 1000);
   const endTs = m.endTs.toNumber();
-  const lEff = i80f48ToNumber(m.lZero) * Math.sqrt(Math.max(endTs - now, 1));
-  const x = i80f48ToNumber(m.reserveYes);
-  const y = i80f48ToNumber(m.reserveNo);
+  const { x, y, lEff, price } = accrue(
+    i80f48ToNumber(m.reserveYes),
+    i80f48ToNumber(m.reserveNo),
+    i80f48ToNumber(m.lZero),
+    endTs,
+    m.lastAccrualTs.toNumber(),
+    now,
+  );
   let position: MarketState["position"] = null;
   if (owner) {
     const bal = async (mint: PublicKey) =>
@@ -43,7 +63,7 @@ async function readState(client: PmAmmClient, market: PublicKey, owner: PublicKe
     position = { yes, no };
   }
   return {
-    yesPrice: priceFromReserves(x, y, lEff),
+    yesPrice: price,
     endTs,
     resolved: m.resolved,
     winningSide: m.winningSide === 1 ? "YES" : m.winningSide === 2 ? "NO" : null,

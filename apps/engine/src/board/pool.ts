@@ -6,7 +6,7 @@ import { PM_AMM_DEVNET_USDC, PM_AMM_PROGRAM_ID } from "@ror/shared";
 
 const require = createRequire(import.meta.url);
 const { PmAmmClient } = require("@pm-amm/sdk") as typeof import("@pm-amm/sdk");
-const { i80f48ToNumber, priceFromReserves } = require("@pm-amm/sdk/math") as typeof import("@pm-amm/sdk/math");
+const { i80f48ToNumber, capitalPhi } = require("@pm-amm/sdk/math") as typeof import("@pm-amm/sdk/math");
 
 const conn = new Connection(process.env.DEVNET_RPC_URL ?? "https://api.devnet.solana.com", "confirmed");
 const client = PmAmmClient.readOnly(conn, new PublicKey(PM_AMM_PROGRAM_ID), new PublicKey(PM_AMM_DEVNET_USDC));
@@ -18,11 +18,11 @@ const cache = new Map<string, { at: number; v: Promise<PoolState | null> }>();
 async function read(pda: string): Promise<PoolState | null> {
   const m = await client.fetchMarket(new PublicKey(pda));
   if (!m) return null;
-  const now = Math.floor(Date.now() / 1000);
   const endTs = m.endTs.toNumber();
-  const lEff = i80f48ToNumber(m.lZero) * Math.sqrt(Math.max(endTs - now, 1));
+  // Reserves fit the curve for L_eff at lastAccrualTs; price is Φ((y − x) / L_eff) there.
+  const lAcc = i80f48ToNumber(m.lZero) * Math.sqrt(Math.max(endTs - m.lastAccrualTs.toNumber(), 1));
   const winningSide = m.winningSide === 1 ? "YES" : m.winningSide === 2 ? "NO" : null;
-  const yesPrice = m.resolved ? (winningSide === "YES" ? 1 : 0) : priceFromReserves(i80f48ToNumber(m.reserveYes), i80f48ToNumber(m.reserveNo), lEff);
+  const yesPrice = m.resolved ? (winningSide === "YES" ? 1 : 0) : capitalPhi((i80f48ToNumber(m.reserveNo) - i80f48ToNumber(m.reserveYes)) / lAcc);
   if (!Number.isFinite(yesPrice)) return null; // empty pool (no liquidity): fall back to the model
   return { yesPrice, resolved: m.resolved, winningSide, endTs, readAt: Date.now() };
 }

@@ -11,7 +11,7 @@ export function OrderTicket({ m, outcome, side, onSide }: { m: BoardMarket; outc
   const tradable = m.listing === "onchain" && !!m.onchain && outcome.primary;
   const { state, reload } = useMarketState(tradable ? m.onchain!.pda : null);
   const { client, balances, refresh, error: walletError } = useWallet();
-  const [amount, setAmount] = useState(25);
+  const [amount, setAmount] = useState(10);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; sig?: string } | null>(null);
 

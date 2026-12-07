@@ -10,7 +10,7 @@
 //   duel   M3 Hedgeable Duel on the allowlist (4h blocks). Live P = Φ(d / σ√τ) from our own
 //          recorded spot samples (display only; resolution uses signed Pyth updates).
 import { sql } from "../db/client.ts";
-import { UNIVERSES, universeFilter, windowCount, type M1Universe } from "../m1/counts.ts";
+import { coverage, UNIVERSES, universeFilter, windowCount, type M1Universe } from "../m1/counts.ts";
 import { priceM1, type M1Price } from "../m1/model.ts";
 import { NegBin } from "../m1/negbin.ts";
 import { COST_PER_GRADUATION_USD } from "../m1/spec.ts";
@@ -62,7 +62,11 @@ export type PulseDetail = {
   /** Model probability over the window (reference line). */
   modelChart: ChartPoint[];
   graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
+  /** Hourly markets only: how the model's opening line did over the last 24 complete hours. */
+  track: TrackRecord | null;
 };
+export type TrackRow = { start: string; line: number; p0: number; count: number; outcome: "YES" | "NO"; onchain: boolean };
+export type TrackRecord = { rows: TrackRow[]; yes: number; meanP0: number; brier: number };
 export type DuelLeg = {
   symbol: string; mint: string; image: string | null; price: number | null; ref: number | null; ret: number | null; marketCap: number | null;
   phoenix: string | null; perp: PhoenixPerp | null;
@@ -228,12 +232,46 @@ async function pulse(hours: 1 | 6, start: number, now: number, withDetail: boole
       costToRigUsd: COST_PER_GRADUATION_USD,
       chart,
       modelChart,
+      track: hours === 1 ? await trackRecord(now).catch((e) => (console.error("track record:", e), null)) : null,
       graduations: grads
         .slice(-60)
         .reverse()
         .map((g) => ({ mint: g.mint, t: g.block_time.toISOString(), signature: g.signature, symbol: g.symbol, image: g.image_url, mayhem: g.is_mayhem })),
     },
   };
+}
+
+/**
+ * Track record: for each of the last 24 complete hours, the line and P0 the model set 10 minutes
+ * before the hour (point-in-time, using only data available then) against the real count. A fair
+ * model has YES about as often as its mean P0 and a Brier score below a coin flip's 0.25. Hours
+ * listed on-chain use their frozen spec line and on-chain outcome.
+ */
+async function trackRecord(now: number): Promise<TrackRecord> {
+  return memo(`track:${Math.floor(now / HOUR)}`, HOUR, async () => {
+    const cov = await coverage();
+    const lastEnd = Math.min(Math.floor(now / HOUR) * HOUR, cov.to ? Math.floor(cov.to.getTime() / HOUR) * HOUR : 0);
+    const rows: TrackRow[] = [];
+    for (let start = lastEnd - 24 * HOUR; start < lastEnd; start += HOUR) {
+      // Past hours never change: memoize each one for a day.
+      rows.push(await memo(`track-row:${start}`, 24 * HOUR, async () => {
+        const end = start + HOUR;
+        const [chain, model, count] = await Promise.all([
+          onchainFor(start, end),
+          priceM1({ start: new Date(start), end: new Date(end), now: new Date(start - CREATE_LEAD), universe }),
+          windowCount(new Date(start), new Date(end), universe),
+        ]);
+        const line = chain ? Number(chain.line) : model.line;
+        const p0 = chain?.p0 ?? model.p0;
+        const outcome = chain?.outcome ?? (count > line ? "YES" : "NO");
+        return { start: iso(start), line, p0, count, outcome, onchain: !!chain?.outcome };
+      }));
+    }
+    const yes = rows.filter((r) => r.outcome === "YES").length;
+    const meanP0 = rows.reduce((s, r) => s + r.p0, 0) / (rows.length || 1);
+    const brier = rows.reduce((s, r) => s + (r.p0 - (r.outcome === "YES" ? 1 : 0)) ** 2, 0) / (rows.length || 1);
+    return { rows: rows.reverse(), yes, meanP0, brier };
+  });
 }
 
 // ---------------------------------------------------------------- duel (M3)

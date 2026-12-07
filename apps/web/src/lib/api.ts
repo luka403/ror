@@ -83,7 +83,10 @@ export type PulseDetail = {
   chart: ChartPoint[];
   modelChart: ChartPoint[];
   graduations: { mint: string; t: string; signature: string; symbol: string | null; image: string | null; mayhem: boolean | null }[];
+  track: TrackRecord | null;
 };
+export type TrackRow = { start: string; line: number; p0: number; count: number; outcome: "YES" | "NO"; onchain: boolean };
+export type TrackRecord = { rows: TrackRow[]; yes: number; meanP0: number; brier: number };
 export type PhoenixPerp = {
   symbol: string; mark: number | null; oracle: number | null; fundingPct1h: number | null; fundingAt: string | null;
   dayVolumeUsd: number | null; openInterest: number | null; url: string;

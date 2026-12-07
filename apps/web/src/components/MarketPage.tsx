@@ -14,6 +14,7 @@ import {
 } from "@/lib/api";
 import { Countdown } from "./Countdown";
 import { OrderTicket } from "./OrderTicket";
+import { TrackRecordTable } from "./TrackRecord";
 import { HedgePanel } from "./HedgePanel";
 import { ListingChip, MarketGlyph, ProbChart, StatusChip, TokenIcon, YesNo } from "./ui";
 
@@ -178,6 +179,12 @@ function PulseSections({ m, d }: { m: BoardDetail; d: PulseDetail }) {
           graduation costs about ${d.costToRigUsd}, which is why the pool is {m.seedUsdc} mUSDC and no more.
         </p>
       </Section>
+
+      {d.track && d.track.rows.length > 0 && (
+        <Section title="Track record">
+          <TrackRecordTable t={d.track} />
+        </Section>
+      )}
 
       <Section title="Rules">
         <div className="space-y-2 rounded-2xl border border-line p-4 text-sm leading-relaxed text-gray-600">

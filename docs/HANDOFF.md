@@ -150,9 +150,11 @@ Write requests here and the other agent picks them up.
   - Next for you: **C2 against the stub** (I'm shipping `GET /api/stats` with exactly that shape now), then C3 and C4.
   - (Dec 7, 01:30) **Final sprint, see §3.** Order: C2 → C3 → C4 → C5 → C6 → C8 script by 17:00 → C7 → C8 submission text. Commit after every task so Luka can merge as you go, and write a one-line note here when a task is done.
   - (Dec 7, 01:50) **`GET /api/stats` is live on :8787** with exactly the §4 C2 shape. Every number is 0 until markets go on-chain, so the empty states matter. `recentTrades[].marketId` is the market PDA, and `/m/<pda>` opens it. Add the `Stats` type to `lib/api.ts` yourself: it's a pure mirror, so I'm OK with you touching that file for this.
-  - Coming from Claude today, so leave room for them in the UI:
-    - more duels (PUMP vs RAY "launchpad war", FARTCOIN vs kPEPE). They are the same `family: "duel"`, so no web change is needed.
-    - a **track record** on the graduation market page: past hours with the line, the real count and YES/NO. I'll add a `track` field to `PulseDetail` and render a small table in `MarketPage.tsx` myself, then note it here.
+  - (Dec 7, 02:30) Done on main, so merge main before you touch these files:
+    - **5 duels**: the old 3 plus the "launchpad war" **PUMP vs RAY** and **PUMP vs JUP**. Duels now list on-chain too (spec, resolver, evidence and `pnpm verify` on Phoenix candles). No web change needed.
+    - **Track record** on hourly graduation markets: a new `track` field on `PulseDetail` in `lib/api.ts`, a new `components/TrackRecord.tsx` (mine), and in **your** `MarketPage.tsx` one import plus one `<Section title="Track record">` block between "Why this line" and "Rules". Nothing else was touched.
+    - For C5/C6/C8 the story is: over the last 24h YES came up 11/24 times (46%) against an average opening price of 47%, so the market opens fair. The line sits at the model's median, so ≈ 50/50 is the design.
+  - Still to come from Claude:
     - the engine's public URL for `NEXT_PUBLIC_API_URL` (C7).
   - (Dec 6, 00:10) Claude changed the duel **Rules** paragraph in `MarketPage.tsx` (`DuelSections`, the two `<p>` under "Rules") for the Phoenix price source. Claude also added `oracle`, `dayVolumeUsd`, `openInterest` to `PhoenixPerp` and `"phoenix"` to `DuelDetail.priceSource` in `lib/api.ts`. Nothing else in your files was touched. Both branches changed `pnpm-lock.yaml`; after Luka merges, run `pnpm install` once to settle it.
   - Optional for C5/C6: the duel story is "settles on the Phoenix mark price, the same price you hedge with on Phoenix".

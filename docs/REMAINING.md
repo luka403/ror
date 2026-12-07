@@ -25,9 +25,9 @@ If no SOL by **Mon 14:00**, the video shows previews plus a resolved replay from
 ## 3. Work split
 
 ### Claude (engine, on-chain), Mon
-1. `GET /api/stats` (unblocks Cursor C2).
-2. Duel resolver + evidence + `pnpm verify` on Phoenix mark candles (works without SOL; posts on-chain once SOL lands).
-3. More markets: new Phoenix duels (launchpad war **PUMP vs RAY**; memes **FARTCOIN vs kPEPE**) and a **track record** of past hourly graduation markets (line vs the real count, from the indexer), shown on the board. It proves the model and gives the video resolved markets even without SOL.
+1. ✅ `GET /api/stats` (unblocks Cursor C2).
+2. ✅ Duel resolver + evidence + `pnpm verify` on Phoenix mark candles (works without SOL; posts on-chain once SOL lands).
+3. ✅ More markets: new Phoenix duels (launchpad war **PUMP vs RAY**, **PUMP vs JUP**) and a **track record** of past hourly graduation markets (line vs the real count, from the indexer), shown on the board. It proves the model and gives the video resolved markets even without SOL.
 4. Public engine URL via ngrok (after Luka's OK), handed to Cursor for Vercel.
 5. **The moment SOL lands:** pm-AMM lifecycle spike, `pnpm engine` live (M1 + duels), burner sponsor (fee SOL + mUSDC), first real trades.
 

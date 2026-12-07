@@ -1,26 +1,39 @@
 "use client";
 import Link from "next/link";
+import { Suspense } from "react";
 import { usePathname } from "next/navigation";
 import { useWallet } from "@/lib/wallet";
 import { shortKey } from "@/lib/api";
 import { FaucetButton, WalletMenu } from "./WalletMenu";
 
+// usePathname() must sit under <Suspense>, or `next build` fails to prerender /m/[id].
+function NavLinks({ path }: { path: string | null }) {
+  const nav = (href: string) => (path === href ? "text-ink" : "hover:text-ink");
+  return (
+    <nav className="flex shrink-0 items-center gap-3 text-sm font-medium text-gray-500 sm:gap-5">
+      <Link href="/" className={nav("/")}>Markets</Link>
+      <Link href="/stats" className={nav("/stats")}>Stats</Link>
+      <Link href="/#how" className="hidden hover:text-ink sm:inline">How it works</Link>
+    </nav>
+  );
+}
+
+function ActiveNav() {
+  return <NavLinks path={usePathname()} />;
+}
+
 export function Header() {
   const { publicKey, balances, status, error, kind, needsDevnet } = useWallet();
-  const path = usePathname();
   const guest = kind === "guest";
-  const nav = (href: string) => (path === href ? "text-ink" : "hover:text-ink");
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-white/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5 sm:gap-x-6">
         <Link href="/" className="shrink-0 whitespace-nowrap text-xl font-black tracking-tight text-ink">
           RUG <span className="text-gray-300">or</span> <span className="text-yes">RUN</span>
         </Link>
-        <nav className="flex shrink-0 items-center gap-3 text-sm font-medium text-gray-500 sm:gap-5">
-          <Link href="/" className={nav("/")}>Markets</Link>
-          <Link href="/stats" className={nav("/stats")}>Stats</Link>
-          <Link href="/#how" className="hidden hover:text-ink sm:inline">How it works</Link>
-        </nav>
+        <Suspense fallback={<NavLinks path={null} />}>
+          <ActiveNav />
+        </Suspense>
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {needsDevnet ? (
             <span className="rounded-full bg-no-soft px-2.5 py-1 text-xs font-semibold text-no" title={error ?? undefined}>

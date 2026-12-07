@@ -24,6 +24,8 @@ function send(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, {
     "content-type": "application/json",
     "access-control-allow-origin": "*",
+    // The web sends ngrok-skip-browser-warning when the API sits behind a free ngrok tunnel.
+    "access-control-allow-headers": "*",
     "cache-control": "public, max-age=5",
   });
   res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));

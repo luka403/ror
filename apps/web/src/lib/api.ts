@@ -45,7 +45,8 @@ export type Pulse = {
 export type HourlyPoint = { hour: string; count: number };
 
 export async function getJson<T>(path: string): Promise<T> {
-  const res = await fetch(`${API_URL}${path}`, { cache: "no-store" });
+  // A free ngrok tunnel answers browsers with an HTML warning page unless this header is set.
+  const res = await fetch(`${API_URL}${path}`, { cache: "no-store", headers: { "ngrok-skip-browser-warning": "1" } });
   if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
   return res.json() as Promise<T>;
 }

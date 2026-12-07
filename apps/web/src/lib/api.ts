@@ -99,6 +99,18 @@ export type DuelLeg = {
 export type DuelDetail = { kind: "duel"; legs: [DuelLeg, DuelLeg]; sigmaPerSqrtH: number; chart: ChartPoint[]; refWindow: string; priceSource: "phoenix" | "pyth" | "dexscreener" };
 export type BoardDetail = BoardMarket & { detail: PulseDetail | DuelDetail };
 
+/** Traction for the pm-AMM bounty. Mirrors GET /api/stats. House wallets are already excluded. */
+export type Stats = {
+  asOf: string;
+  markets: { created: number; live: number; resolved: number };
+  traders: number;
+  trades: number;
+  volumeUsdc: number;
+  feesUsdc: number;
+  daily: { day: string; trades: number; volumeUsdc: number; traders: number }[];
+  recentTrades: { t: string; wallet: string; marketId: string; title: string; side: "yes" | "no"; usdc: number; signature: string }[];
+};
+
 export const pct = (p: number) => (p < 0.005 ? "<1%" : p > 0.995 ? ">99%" : `${Math.round(p * 100)}%`);
 export const cents = (p: number) => `${Math.min(99, Math.max(1, Math.round(p * 100)))}¢`;
 export const usdCompact = (n: number | null | undefined) =>

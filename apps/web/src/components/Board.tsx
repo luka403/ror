@@ -156,6 +156,9 @@ function HowItWorks() {
           <p className="mt-1 text-sm leading-relaxed text-gray-500">{s.d}</p>
         </div>
       ))}
+      <Link href="/how" className="text-sm font-semibold text-ink underline decoration-gray-300 underline-offset-2 md:col-span-3">
+        How a market is priced, listed and checked
+      </Link>
     </section>
   );
 }

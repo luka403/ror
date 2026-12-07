@@ -19,7 +19,7 @@ export function Header() {
         <nav className="flex shrink-0 items-center gap-3 text-sm font-medium text-gray-500 sm:gap-5">
           <Link href="/" className={nav("/")}>Markets</Link>
           <Link href="/stats" className={nav("/stats")}>Stats</Link>
-          <Link href="/#how" className="hidden hover:text-ink sm:inline">How it works</Link>
+          <Link href="/how" className="hidden hover:text-ink sm:inline">How it works</Link>
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-3">
           {needsDevnet ? (

@@ -175,6 +175,11 @@ async function resolveDue(now: number) {
       const replay = await replayM1(spec as CountEventsSpec, m.spec_hash, rpc);
       const dbCount = await dbCountM1(spec as CountEventsSpec);
       if (dbCount !== replay.evidence.count) {
+        // Usually the indexer is still catching up on the window's tail: retry until the fallback deadline.
+        if (now < m.window_end.getTime() + FALLBACK_AFTER_MS) {
+          log(`resolve deferred for ${m.market_pda}: db=${dbCount} replay=${replay.evidence.count}`);
+          continue;
+        }
         await sql`update markets set status = 'held', note = ${`two-path mismatch: db=${dbCount} replay=${replay.evidence.count}`}, evidence = ${sql.json(replay.evidence as never)} where spec_hash = ${m.spec_hash}`;
         log(`HOLD ${m.market_pda}: db=${dbCount} replay=${replay.evidence.count}`);
         continue;
@@ -247,6 +252,10 @@ async function tick() {
     }
   }
 }
+
+// A stray rejection from an SDK socket (e.g. RPC 429 / ECONNRESET) must not kill the loop.
+process.on("unhandledRejection", (e) => log(`unhandled rejection: ${String((e as Error)?.message ?? e).split("\n")[0]}`));
+process.on("uncaughtException", (e) => log(`uncaught exception: ${e.message.split("\n")[0]}`));
 
 log(`engine start (universe=${UNIVERSE_NAME}${DRY ? ", dry-run" : ""})`);
 if (ONCE) {

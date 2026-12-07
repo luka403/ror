@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { Suspense } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useWallet } from "@/lib/wallet";
 import { shortKey } from "@/lib/api";
@@ -23,8 +23,17 @@ function ActiveNav() {
 }
 
 export function Header() {
-  const { publicKey, balances, status, error, kind, needsDevnet } = useWallet();
-  const guest = kind === "guest";
+  const w = useWallet();
+  // The Header hydrates inside <Suspense>, after the wallet provider has already started funding.
+  // Render the server's "loading" view until mounted, or hydration sees different text.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const error = mounted ? w.error : null;
+  const publicKey = mounted ? w.publicKey : null;
+  const balances = mounted ? w.balances : null;
+  const status = mounted ? w.status : "loading";
+  const needsDevnet = mounted && w.needsDevnet;
+  const guest = !mounted || w.kind === "guest";
   return (
     <header className="sticky top-0 z-20 border-b border-line bg-white/90 backdrop-blur">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5 sm:gap-x-6">

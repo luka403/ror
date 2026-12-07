@@ -71,7 +71,7 @@ export function StatsPage() {
 
           {noTrades && !showingSample && (
             <p className="rounded-xl bg-gray-50 p-4 text-sm text-gray-600">
-              No trades yet. Markets stay in preview until they list on-chain, so traders, volume and fees stay at zero.
+              No public trades yet. Markets are live on devnet; the first trade from a non-house wallet shows up here.
             </p>
           )}
 

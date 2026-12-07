@@ -3,8 +3,9 @@
 // POST /api/sponsor {wallet} tops it up from our own sponsor keypair: a little SOL for fees and,
 // if it has none, some mUSDC. It only sends what the wallet lacks, so asking twice gives nothing.
 //
-// Limits: one grant per wallet per 6 h, 10 grants per IP per hour, and the sponsor stops below a
-// SOL floor. Requests run one at a time so balances can't race.
+// Limits: one grant per wallet per 6 h; per IP 3 an hour and 6 a day; 15 grants an hour in total, so
+// a script rotating fresh keypairs (and IPs) can't drain it during judging. It stops below a SOL floor.
+// Requests run one at a time so balances can't race. The IP is the proxy-appended one (see api.ts).
 //
 // The sponsor wallet is a house wallet (keys/devnet-sponsor.json, gitignored) and is excluded from
 // /api/stats. Fund it from the authority with:
@@ -25,12 +26,15 @@ const MINT = new PublicKey(PM_AMM_DEVNET_USDC);
 const DECIMALS = 6;
 
 const GRANT_SOL = 0.01; // ~ a dozen swaps incl. token-account rent
-const GRANT_USDC = 25;
+const GRANT_USDC = 15; // the order ticket defaults to 10
 const NEED_SOL = 0.003; // below this the wallet gets SOL
 const NEED_USDC = 10; // below this it gets mUSDC
 const SPONSOR_FLOOR_SOL = 0.05;
 const WALLET_COOLDOWN_MS = 6 * 3_600_000;
-const IP_LIMIT_PER_HOUR = 10;
+const IP_LIMIT_PER_HOUR = 3;
+const IP_LIMIT_PER_DAY = 6;
+const GLOBAL_LIMIT_PER_HOUR = 15;
+const DAY_MS = 24 * 3_600_000;
 
 export type SponsorResult =
   | { funded: true; signature: string; sol: number; usdc: number }
@@ -56,6 +60,7 @@ async function usdcOf(owner: PublicKey): Promise<number> {
 
 const lastGrant = new Map<string, number>();
 const ipHits = new Map<string, number[]>();
+const allGrants: number[] = [];
 let queue: Promise<unknown> = Promise.resolve();
 
 /** Serialize grants: each one reads balances, then sends. */
@@ -76,8 +81,13 @@ async function grant(wallet: string, ip: string): Promise<SponsorResult> {
   const now = Date.now();
   const last = lastGrant.get(wallet);
   if (last && now - last < WALLET_COOLDOWN_MS) return { funded: false, reason: "this wallet was topped up recently" };
-  const hits = (ipHits.get(ip) ?? []).filter((t) => now - t < 3_600_000);
-  if (hits.length >= IP_LIMIT_PER_HOUR) return { funded: false, reason: "too many top-ups from this network, try later" };
+  const hits = (ipHits.get(ip) ?? []).filter((t) => now - t < DAY_MS);
+  const hitsHour = hits.filter((t) => now - t < 3_600_000).length;
+  if (hitsHour >= IP_LIMIT_PER_HOUR || hits.length >= IP_LIMIT_PER_DAY) {
+    return { funded: false, reason: "too many top-ups from this network, try later" };
+  }
+  while (allGrants.length && now - allGrants[0]! > 3_600_000) allGrants.shift();
+  if (allGrants.length >= GLOBAL_LIMIT_PER_HOUR) return { funded: false, reason: "sponsor is busy, try again in a few minutes" };
 
   const sp = sponsorKey();
   const [sol, usdc, spSol, spUsdc] = await Promise.all([
@@ -106,6 +116,7 @@ async function grant(wallet: string, ip: string): Promise<SponsorResult> {
   const signature = await sendAndConfirmTransaction(conn, tx, [sp], { commitment: "confirmed" });
   lastGrant.set(wallet, now);
   ipHits.set(ip, [...hits, now]);
+  allGrants.push(now);
   console.log(`sponsor ${wallet.slice(0, 6)}… sol=${giveSol} usdc=${giveUsdc} ${signature.slice(0, 16)}…`);
   return { funded: true, signature, sol: giveSol, usdc: giveUsdc };
 }

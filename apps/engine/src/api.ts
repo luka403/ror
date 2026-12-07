@@ -19,6 +19,9 @@ import { stats, syncMarketTxs } from "./stats/trades.ts";
 import { sponsor } from "./sponsor.ts";
 
 const PORT = Number(process.env.API_PORT ?? 8787);
+// Loopback only: the API is reached through a reverse proxy (ngrok locally, Caddy on a server), which is
+// what makes the proxy-appended client IP below trustworthy. Set API_HOST=0.0.0.0 only behind a firewall.
+const HOST = process.env.API_HOST ?? "127.0.0.1";
 const HOUR = 3_600_000;
 const universe = UNIVERSES[process.env.M1_UNIVERSE ?? "sol_usdc"]!;
 
@@ -44,6 +47,12 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   } catch {
     return {};
   }
+}
+
+/** Client IP as our proxy saw it: the rightmost X-Forwarded-For entry. Earlier entries are client-supplied. */
+function clientIp(req: IncomingMessage): string {
+  const xff = String(req.headers["x-forwarded-for"] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  return xff.at(-1) ?? req.socket.remoteAddress ?? "?";
 }
 
 async function health() {
@@ -129,8 +138,7 @@ createServer(async (req, res) => {
         if (req.method !== "POST") return send(res, 405, { error: "POST {wallet}" });
         const { wallet } = await readJson(req);
         if (typeof wallet !== "string") return send(res, 400, { funded: false, reason: "wallet required" });
-        const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "?").split(",")[0]!.trim();
-        const r = await sponsor(wallet, ip);
+        const r = await sponsor(wallet, clientIp(req));
         return send(res, r.funded ? 200 : 429, r);
       }
       case "hourly":
@@ -142,7 +150,7 @@ createServer(async (req, res) => {
     console.error(e);
     send(res, 500, { error: "internal error" });
   }
-}).listen(PORT, () => console.log(`api on http://localhost:${PORT}/api/health`));
+}).listen(PORT, HOST, () => console.log(`api on http://${HOST}:${PORT}/api/health`));
 
 startBoardJobs();
 

@@ -6,6 +6,8 @@ import { Countdown } from "./Countdown";
 
 export function TokenIcon({ src, label, size = 28 }: { src?: string | null; label: string; size?: number }) {
   const initials = label.replace(/^\$/, "").slice(0, 2).toUpperCase();
+  // Token images come from creator-set metadata: only load plain https URLs.
+  if (src && !/^https:\/\//i.test(src)) src = null;
   return src ? (
     // eslint-disable-next-line @next/next/no-img-element
     <img src={src} alt="" width={size} height={size} className="shrink-0 rounded-full bg-gray-100 object-cover" style={{ width: size, height: size }} />

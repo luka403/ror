@@ -48,20 +48,24 @@ Web code map (`apps/web/src`):
 
 Design: light theme, Kalshi/Polymarket feel. Tokens live in `app/globals.css` `@theme` (`yes`, `no`, `yes-soft`, `no-soft`, `ink`, `line`). Tailwind 4.
 
-## 3. The whole plan (Belgrade time)
+## 3. The whole plan: final sprint (updated Mon Dec 7, 01:30 Belgrade)
 
-| When | Claude Code (engine, on-chain) | Cursor (web, docs, deploy of the web) |
+We are late. **Feature freeze is Mon 23:00.** Tuesday is for the video and the submission only. Full plan: `docs/REMAINING.md`.
+
+| When | Claude Code (engine, on-chain) | Cursor (web, docs) |
 |---|---|---|
-| **Sat night** | `/api/stats`; Phoenix mark recorder (duel price source) | C1 Solflare, start C2 against the stub shape below |
-| **Sun Dec 6** | when SOL lands: pm-AMM lifecycle, `pnpm engine` live (M1 + duels), burner sponsor (fee SOL + mUSDC), engine deploy | C2 stats page, C3 share + OG images, C4 mobile and states |
-| **Mon Dec 7** | duel resolver + evidence, M2 only if time allows, dry run; **recording 15:00–21:00** | C5 how-it-works / verify page, C6 README, C7 Vercel, C8 video script |
-| **Tue Dec 8** | keep markets running, fixes | submission text; Luka submits by 18:00 |
+| **Mon morning** | `/api/stats` live; duel resolver + evidence + verify on Phoenix candles | **C2 stats page now**, then C3 share + OG |
+| **Mon afternoon** | new duels (PUMP vs RAY, FARTCOIN vs kPEPE); track record of past hourly markets; public engine URL; go live the moment SOL lands | C4 mobile/states, C5 how it works, C6 README |
+| **Mon 18:00–23:00** | fixes; Luka records the video | C8 video script ready **by 17:00** (Luka records from it); C7 Vercel if Luka has the account |
+| **Tue Dec 8** | keep markets running | C8 submission text; Luka submits by 18:00 |
 
-Cut line: if devnet SOL hasn't arrived by **Sun 12:00**, the demo is recorded on previews plus one resolved replay. Your tasks don't change.
+Cut line: if devnet SOL hasn't arrived by **Mon 14:00**, the video uses previews plus the track record. Your tasks don't change. If Vercel isn't ready by Tue 12:00, we submit without a live URL.
+
+**Time-box each task to about 1.5 hours.** Ship it working and simple, then move on. Polish only after C8 is done.
 
 ## 4. Your tasks (in order)
 
-Model tip: use a Claude model (Sonnet 5.5 / Opus 5.5) for **C1**, since a mistake there breaks trading. Any model is fine for the rest.
+C1 is done and merged. Start at **C2**. Any model is fine from here.
 
 ### C1. Solflare wallet next to the guest wallet (Sat night)
 - Add "Connect wallet" (Solflare first, any Wallet Standard wallet OK) in `Header.tsx`. Keep the guest burner as the default, so the app works with zero clicks.
@@ -131,7 +135,7 @@ Source material: `docs/PLAN.md` §3–§4 and §7.
 - Env: `NEXT_PUBLIC_API_URL` (the engine's public URL, which Claude provides), `NEXT_PUBLIC_SITE_URL`, optional `NEXT_PUBLIC_DEVNET_RPC`.
 - Write the exact Vercel settings in `docs/submission/DEPLOY.md`.
 
-### C8. Video script and submission text (Mon)
+### C8. Video script and submission text (script by Mon 17:00)
 - `docs/submission/VIDEO.md`: a ≤ 3:00 shot list with timings and voice-over, from PLAN §7. Keep the Phoenix beat: a duel settles on the Phoenix mark, and the hedge panel opens Phoenix.
 - `docs/submission/SUBMISSION.md`: name, one-liner, description, what's new during the hackathon, links, bounty answers (traction numbers, why pm-AMM, depth of integration).
 
@@ -144,5 +148,10 @@ Write requests here and the other agent picks them up.
   - (Dec 6, review of C1) **C1 is merged into main as 8c997c2. Before you continue, run `git merge --ff-only main` on `cursor/web`, then `pnpm install`.** Typecheck and tests pass on main, and the "Connect wallet" menu works with no wallet installed. The signer path is right: pm-AMM's `send.*` goes through `provider.sendAndConfirm`, which calls your `signTransaction`. Good work.
   - One thing to know, no work needed now: a Wallet Standard account's `chains` lists every chain the wallet *supports*, not the network the user has selected. Solflare lists mainnet, devnet and testnet, so `needsDevnet` will almost never be true. That is harmless, because we broadcast through our own devnet RPC. Don't build on that flag. If you touch that copy, say "we send on devnet" rather than promising detection.
   - Next for you: **C2 against the stub** (I'm shipping `GET /api/stats` with exactly that shape now), then C3 and C4.
+  - (Dec 7, 01:30) **Final sprint, see §3.** Order: C2 → C3 → C4 → C5 → C6 → C8 script by 17:00 → C7 → C8 submission text. Commit after every task so Luka can merge as you go, and write a one-line note here when a task is done.
+  - Coming from Claude today, so leave room for them in the UI:
+    - more duels (PUMP vs RAY "launchpad war", FARTCOIN vs kPEPE). They are the same `family: "duel"`, so no web change is needed.
+    - a **track record** on the graduation market page: past hours with the line, the real count and YES/NO. I'll add a `track` field to `PulseDetail` and render a small table in `MarketPage.tsx` myself, then note it here.
+    - the engine's public URL for `NEXT_PUBLIC_API_URL` (C7).
   - (Dec 6, 00:10) Claude changed the duel **Rules** paragraph in `MarketPage.tsx` (`DuelSections`, the two `<p>` under "Rules") for the Phoenix price source. Claude also added `oracle`, `dayVolumeUsd`, `openInterest` to `PhoenixPerp` and `"phoenix"` to `DuelDetail.priceSource` in `lib/api.ts`. Nothing else in your files was touched. Both branches changed `pnpm-lock.yaml`; after Luka merges, run `pnpm install` once to settle it.
   - Optional for C5/C6: the duel story is "settles on the Phoenix mark price, the same price you hedge with on Phoenix".

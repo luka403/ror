@@ -17,6 +17,7 @@ import { OrderTicket } from "./OrderTicket";
 import { TrackRecordTable } from "./TrackRecord";
 import { HedgePanel } from "./HedgePanel";
 import { ListingChip, MarketGlyph, ProbChart, StatusChip, TokenIcon, YesNo } from "./ui";
+import { xIntent } from "@/lib/share";
 
 const hhmm = (iso: string) => iso.slice(11, 16);
 
@@ -55,6 +56,14 @@ export function MarketPage({ id }: { id: string }) {
                   )}
                 </span>
                 {m.seedUsdc ? <span>Pool {m.seedUsdc} mUSDC</span> : null}
+                <a
+                  href={xIntent(m.title, pct(primary.yes), `/m/${m.id}`)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-ink underline decoration-gray-300 underline-offset-2 hover:decoration-ink"
+                >
+                  Share on X
+                </a>
               </div>
             </div>
           </div>

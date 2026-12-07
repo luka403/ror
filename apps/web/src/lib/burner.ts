@@ -25,6 +25,7 @@ import { AnchorProvider } from "@anchor-lang/core";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
 import bs58 from "bs58";
+import { API_URL } from "./api";
 
 export const DEVNET = {
   rpc: "https://api.devnet.solana.com",
@@ -98,7 +99,7 @@ export type FundResult =
  * Never throws: a refusal (e.g. 1 claim per wallet per hour) comes back as
  * `{ funded: false, reason }` so the UI can show it.
  */
-export async function fundBurner(connection: Connection, owner: PublicKey): Promise<FundResult> {
+async function pmAmmFaucet(connection: Connection, owner: PublicKey): Promise<FundResult> {
   try {
     const res = await fetch(DEVNET.faucetUrl, {
       method: "POST",
@@ -117,6 +118,40 @@ export async function fundBurner(connection: Connection, owner: PublicKey): Prom
     const msg = e instanceof Error ? e.message : String(e);
     return { funded: false, reason: `faucet unreachable (${msg})` };
   }
+}
+
+/**
+ * Rug or Run's own sponsor (engine POST /api/sponsor): devnet SOL for fees, plus mUSDC if the
+ * wallet has none. Covers the pm-AMM faucet's paused SOL drip and its daily mUSDC cap.
+ */
+async function ourSponsor(owner: PublicKey): Promise<FundResult> {
+  try {
+    const res = await fetch(`${API_URL}/api/sponsor`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "ngrok-skip-browser-warning": "1" },
+      body: JSON.stringify({ wallet: owner.toBase58() }),
+    });
+    const body = await res.json();
+    if (!body.funded) return { funded: false, reason: body.reason ?? `sponsor ${res.status}` };
+    return { funded: true, signature: body.signature, usdc: body.usdc, sol: body.sol };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { funded: false, reason: `sponsor unreachable (${msg})` };
+  }
+}
+
+/**
+ * Fund a player wallet: the pm-AMM faucet first, then our sponsor for whatever is still
+ * missing (fee SOL, or mUSDC when the faucet is capped). Never throws.
+ */
+export async function fundBurner(connection: Connection, owner: PublicKey): Promise<FundResult> {
+  const faucet = await pmAmmFaucet(connection, owner);
+  const after = await getBalances(connection, owner).catch(() => null);
+  if (after && after.sol >= LOW.sol && after.usdc >= LOW.usdc) return faucet;
+  const sp = await ourSponsor(owner);
+  if (sp.funded && faucet.funded) return { ...faucet, sol: faucet.sol + sp.sol, usdc: faucet.usdc + sp.usdc };
+  if (sp.funded) return sp;
+  return faucet.funded ? faucet : { funded: false, reason: `${faucet.reason}; ${sp.reason}` };
 }
 
 /** Below these, `ensureFunded` asks the faucet for a top-up. */

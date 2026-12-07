@@ -9,12 +9,14 @@
 //   GET /api/board                  every listed + preview market with live probabilities
 //   GET /api/board/:id              one board market with chart, model breakdown and legs
 //   GET /api/stats                  traction: markets, traders, trades, volume, fees (house wallets excluded)
-import { createServer, type ServerResponse } from "node:http";
+//   POST /api/sponsor {wallet}      top up a player wallet with devnet SOL for fees (+ mUSDC if it has none)
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { sql } from "./db/client.ts";
 import { coverage, hourlyCounts, UNIVERSES, windowCount } from "./m1/counts.ts";
 import { quoteLabel } from "@ror/shared";
 import { board, boardMarket, startBoardJobs } from "./board/board.ts";
 import { stats, syncMarketTxs } from "./stats/trades.ts";
+import { sponsor } from "./sponsor.ts";
 
 const PORT = Number(process.env.API_PORT ?? 8787);
 const HOUR = 3_600_000;
@@ -29,6 +31,19 @@ function send(res: ServerResponse, status: number, body: unknown) {
     "cache-control": "public, max-age=5",
   });
   res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > 4096) throw new Error("body too large");
+  }
+  try {
+    return JSON.parse(body || "{}");
+  } catch {
+    return {};
+  }
 }
 
 async function health() {
@@ -110,6 +125,14 @@ createServer(async (req, res) => {
         return send(res, 200, await board());
       case "stats":
         return send(res, 200, await stats());
+      case "sponsor": {
+        if (req.method !== "POST") return send(res, 405, { error: "POST {wallet}" });
+        const { wallet } = await readJson(req);
+        if (typeof wallet !== "string") return send(res, 400, { funded: false, reason: "wallet required" });
+        const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "?").split(",")[0]!.trim();
+        const r = await sponsor(wallet, ip);
+        return send(res, r.funded ? 200 : 429, r);
+      }
       case "hourly":
         return send(res, 200, await hourly(Math.min(24 * 8, Number(url.searchParams.get("hours") ?? 48))));
       default:

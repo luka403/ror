@@ -89,7 +89,7 @@ export default async function Image({ params }: { params: Promise<{ id: string }
 
 async function loadMarket(id: string): Promise<BoardDetail | null> {
   try {
-    const res = await fetch(`${API_URL}/api/board/${encodeURIComponent(id)}`, { cache: "no-store" });
+    const res = await fetch(`${API_URL}/api/board/${encodeURIComponent(id)}`, { cache: "no-store", headers: { "ngrok-skip-browser-warning": "1" } });
     if (!res.ok) return null;
     return (await res.json()) as BoardDetail;
   } catch {

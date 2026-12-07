@@ -1,47 +1,45 @@
-# What's left: final sprint (status Mon Dec 7, 01:30 Belgrade)
+# What's left: finish today (status Mon Dec 7, 12:30 Belgrade)
 
-Deadline **Tue Dec 8, 22:00 Belgrade**. We submit by **Tue 18:00**. About 40 hours left. **Feature freeze Mon 23:00.** Tuesday is for the video, README and submission only.
+Deadline **Tue Dec 8, 22:00 Belgrade**. Luka wants everything **done today (Mon)**; Tuesday is only for making the repo public and submitting (target 18:00). Submit at hackathons.solana.com/hackathons/perps-and-prediction-markets (Grand track + pm-AMM bounty).
 
 ## 1. What the submission must have
 
-| Item | Required? | Why |
+| Item | Required? | State |
 |---|---|---|
-| Public GitHub repo | **Yes** | The pm-AMM bounty asks for a public repo. Luka makes `luka403/ror` public on Tue right before submitting. |
-| Demo video ≤ 3 min | **Yes** | Judges score the end-to-end demo from it. |
-| Live URL | Strongly recommended | It is the only way outside users can trade, and **traction weighs most for the bounty**. The cheap path: web on Vercel, engine on Luka's Mac behind ngrok (ngrok is already installed and logged in). |
-| On-chain pm-AMM markets with real trades | **Yes for the bounty** | Blocked on devnet SOL (§2). |
+| Public GitHub repo | **Yes** | Private until Tue. Luka flips `luka403/ror` to public right before submitting. |
+| Demo video ≤ 3 min | **Yes** | Cursor writes `docs/submission/VIDEO.md`; Luka records tonight. |
+| README for judges | **Yes** | Cursor (C6), today. |
+| Live URL | Strongly recommended | `next build` passes. Vercel needs Luka's account; engine stays on Luka's Mac behind ngrok, so the Mac must stay on through judging. |
+| On-chain pm-AMM markets with real trades | **Yes for the bounty** | ✅ Markets live since Mon 11:50. **Trades from real users still needed.** |
 
-## 2. Blocker: devnet SOL (unchanged, now critical)
+## 2. Done today (Claude)
 
-The authority `JAhjq5Lg3SU9sju8VoVhYWtTRf9bUNWbj3uAWkH4Y7F3` has 0 SOL. The public RPC faucet now answers "faucet is closed". **Even 2 SOL lets us go live** (about 70 markets at 0.028 SOL each). 10 SOL covers the week to Dec 15.
+- ✅ Devnet SOL arrived (5 SOL). Full pm-AMM lifecycle proven on devnet: create + spec memo, swap, swap rejected after close, resolve, player claim, LP sweep.
+- ✅ `pnpm engine` live: one graduation market per hour, 5 duels per 4 h, resolve with evidence, LP sweep. Seeds 150 / 50 mUSDC while the pm-AMM faucet is capped. Budget ≈ 0.028 SOL per market, ~1.6 SOL/day, enough past the deadline.
+- ✅ Fee sponsor `POST /api/sponsor`: a new guest or Solflare wallet gets 0.01 SOL + 25 mUSDC, so one click is enough to trade. Limits per wallet and per IP.
+- ✅ Fixed web swaps: quotes ignored pm-AMM's accrual and overquoted ~5×, so min-out made every web swap fail. Now matches a devnet swap to 6 decimals.
+- ✅ Fixed `next build` (Header `usePathname` under Suspense).
+- ✅ Merged Cursor's stats page (C2). Our own test wallets are excluded from stats.
 
-Fastest human paths (Luka, not an agent):
-- The hackathon Discord, Superteam or Solana dev chats: "need 5 devnet SOL for pm-AMM markets, address JAhjq…". People send devnet SOL in minutes.
-- Spark / PREDICT Telegram `t.me/sparkdotfun/4496`: they want pm-AMM usage.
-- A web faucet as a human: faucet.solana.com, the QuickNode, Alchemy or Helius faucets.
-
-If no SOL by **Mon 14:00**, the video shows previews plus a resolved replay from real data. That is weak for the bounty, but still valid for the main track.
-
-## 3. Work split
-
-### Claude (engine, on-chain), Mon
-1. ✅ `GET /api/stats` (unblocks Cursor C2).
-2. ✅ Duel resolver + evidence + `pnpm verify` on Phoenix mark candles (works without SOL; posts on-chain once SOL lands).
-3. ✅ More markets: new Phoenix duels (launchpad war **PUMP vs RAY**, **PUMP vs JUP**) and a **track record** of past hourly graduation markets (line vs the real count, from the indexer), shown on the board. It proves the model and gives the video resolved markets even without SOL.
-4. Public engine URL via ngrok (after Luka's OK), handed to Cursor for Vercel.
-5. **The moment SOL lands:** pm-AMM lifecycle spike, `pnpm engine` live (M1 + duels), burner sponsor (fee SOL + mUSDC), first real trades.
-
-### Cursor (web, docs), Mon → Tue morning
-C2 stats page → C3 share + OG → C4 mobile/states → C5 how it works + why pm-AMM → C6 README → C7 Vercel (needs Luka's account) → C8 video script + submission text. Details in `docs/HANDOFF.md`.
+## 3. Left for today
 
 ### Luka
-- **Now:** devnet SOL (§2). Say yes or no to ngrok for the engine. Optional: a Vercel account (email sign-up is fine).
-- **Mon 18:00–22:00:** record the video from Cursor's script (C8).
-- **Tue:** cut the video, make the repo public, submit by 18:00.
+1. **Get real trades**: send the live link (or the ngrok + local link) to friends / the hackathon Discord / Spark Telegram (`t.me/sparkdotfun/4496`). Every trade from a non-house wallet counts on `/stats`.
+2. Vercel: sign up (email is fine) and deploy with Cursor's `DEPLOY.md`. Optional: claim the free static ngrok domain so the URL doesn't change.
+3. Evening: record the video from `VIDEO.md`.
+4. OK for Claude to push to GitHub (private repo).
+
+### Cursor (web, docs), in this order
+Stats fallback fix → C6 README → C8 VIDEO.md + SUBMISSION.md → C5 how it works → C4 mobile → C7 DEPLOY.md → C3 share/OG only if time. Details in `docs/HANDOFF.md` §5 (Dec 7 12:30).
+
+### Claude
+- Watch the engine: first graduation market resolves at 13:03 Belgrade, first on-chain duels list at 12:50.
+- Review and merge Cursor's commits as they land; run `next build` on main after every merge.
+- Tue morning: fill real traction numbers into `SUBMISSION.md`, final `pnpm verify` on a resolved market for the video.
 
 ### Cut line (strict)
-- No new market families after Mon 18:00. M2 (cohorts) is cut.
-- If Vercel isn't ready by Tue 12:00, submit the repo and video without a live URL.
+- No new features after tonight. M2 (cohorts) and share/OG are cut if they don't fit.
+- If Vercel isn't up by Tue 12:00, submit the repo and video without a live URL.
 
 ## 4. Competition check (Dec 5)
 

@@ -95,7 +95,7 @@ export function WalletMenu() {
       <button
         onClick={() => setOpen((o) => !o)}
         disabled={busy}
-        className="rounded-full bg-yes px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-70"
+        className="whitespace-nowrap rounded-full bg-yes px-3 py-1.5 text-xs font-semibold text-white transition hover:brightness-110 disabled:opacity-70"
         aria-haspopup="menu"
         aria-expanded={open}
       >

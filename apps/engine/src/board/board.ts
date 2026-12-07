@@ -243,14 +243,19 @@ export const ALLOWLIST = [
   { symbol: "FARTCOIN", mint: "9BB6NFEcjBCtnNLFko2FqVQBq8HHM13kCyYcdQbgpump", phoenix: "FARTCOIN", phoenixUnits: 1 },
   { symbol: "PUMP", mint: "pumpCmXqMfrsAkQ5r49WcJnRayYRqmXz6ae8H7H9Dfn", phoenix: "PUMP", phoenixUnits: 1 },
   { symbol: "BONK", mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", phoenix: "kBONK", phoenixUnits: 1000 },
+  { symbol: "RAY", mint: "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R", phoenix: "RAY", phoenixUnits: 1 },
+  { symbol: "JUP", mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", phoenix: "JUP", phoenixUnits: 1 },
   { symbol: "WIF", mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", phoenix: null, phoenixUnits: 1 },
   { symbol: "POPCAT", mint: "7GCihgDB8fe6KNjn2MYtkzZcRjQy3t9GHdC8uHYmW2hr", phoenix: null, phoenixUnits: 1 },
   { symbol: "PENGU", mint: "2zMMhcVQEXDtdE6vsFS7S7D5oUodfJHE8vd1gnBouauv", phoenix: null, phoenixUnits: 1 },
 ] as const;
-const DUELS: [string, string][] = [
+export const DUELS: [string, string][] = [
   ["FARTCOIN", "PUMP"],
   ["FARTCOIN", "BONK"],
   ["PUMP", "BONK"],
+  // Launchpad war: pump.fun vs Raydium LaunchLab vs Jupiter.
+  ["PUMP", "RAY"],
+  ["PUMP", "JUP"],
 ];
 const DUEL_HOURS = 4;
 const DUEL_END_TWAP = 20 * MIN; // trading stops at T − W (PLAN §4 M3)
@@ -377,6 +382,7 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
     return m ?? null;
   }));
   const src = await duelSource(A, B, start, now);
+  const chain = await duelOnchain(A.symbol, B.symbol, start);
   const [pa, pb] = await Promise.all([legPrices(src, A, start, end, now), legPrices(src, B, start, end, now)]);
   const [refA, refB, curA, curB] = [pa.ref, pb.ref, pa.cur, pb.cur];
   const sigma = await pairSigma(src, A, B, now);
@@ -384,8 +390,12 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
   const retB = refB && curB ? Math.log(curB / refB) : null;
   const leftH = Math.max(0, (end - Math.max(now, start)) / HOUR);
   const pLive = (d: number, hLeft: number) => (hLeft <= 0 ? (d > 0 ? 1 : 0) : normCdf(d / (sigma * Math.sqrt(hLeft))));
-  const yes = started && retA != null && retB != null ? pLive(retA - retB, leftH) : 0.5;
-  const status: BoardMarket["status"] = now >= end ? "closed" : started ? "live" : "upcoming";
+  const fair = started && retA != null && retB != null ? pLive(retA - retB, leftH) : 0.5;
+  // Listed duel: its price is the pm-AMM pool price; the model value stays as the fair line.
+  const pool = chain && !chain.outcome ? await poolState(chain.market_pda) : null;
+  const yes = chain?.outcome ? (chain.outcome === "YES" ? 1 : 0) : pool ? pool.yesPrice : fair;
+  const source: Outcome["source"] = chain && (pool || chain.outcome) ? "pool" : "model";
+  const status: BoardMarket["status"] = chain?.outcome ? "resolved" : now >= end ? "closed" : started ? "live" : "upcoming";
 
   const market: BoardMarket = {
     id: `duel-${DUEL_HOURS}h-${A.symbol}-${B.symbol}-${idStamp(start)}`,
@@ -397,13 +407,13 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
         ? `Relative return on the Phoenix mark price, ${DUEL_HOURS}h · opens at 50% by construction · hedge both legs on Phoenix`
         : `Relative return, ${DUEL_HOURS}h · opens at 50% by construction`,
     status,
-    listing: "preview",
-    onchain: null,
+    listing: chain ? "onchain" : "preview",
+    onchain: chain ? { pda: chain.market_pda, specHash: chain.spec_hash, outcome: chain.outcome } : null,
     window: { start: iso(start), end: iso(end) },
     tradingEnd: iso(tradingEnd),
     outcomes: [
-      { key: "a", label: A.symbol, yes, open: 0.5, primary: true },
-      { key: "b", label: B.symbol, yes: 1 - yes, open: 0.5 },
+      { key: "a", label: A.symbol, yes, open: 0.5, primary: true, model: fair, source },
+      { key: "b", label: B.symbol, yes: 1 - yes, open: 0.5, model: 1 - fair, source },
     ],
     stat:
       retA != null && retB != null
@@ -445,6 +455,17 @@ async function duel(aSym: string, bSym: string, start: number, now: number, with
   };
 }
 
+/** The on-chain market for this duel block, if the engine listed one (YES = leg A outperforms). */
+async function duelOnchain(a: string, b: string, start: number) {
+  const [row] = await sql<{ spec_hash: string; market_pda: string; outcome: "YES" | "NO" | null }[]>`
+    select spec_hash, market_pda, outcome from markets
+    where template = 'duel_return' and window_start = ${new Date(start)}
+      and spec->'universe'->'legs'->0->>'symbol' = ${a} and spec->'universe'->'legs'->1->>'symbol' = ${b}
+      and status in ('created', 'resolving', 'resolved')
+    order by status = 'resolved' desc limit 1`;
+  return row ?? null;
+}
+
 // ---------------------------------------------------------------- board + lookup
 
 export async function board(now = Date.now()): Promise<BoardMarket[]> {
@@ -480,15 +501,18 @@ export async function board(now = Date.now()): Promise<BoardMarket[]> {
 export async function boardMarket(id: string, now = Date.now()): Promise<BoardDetail | null> {
   let m = /^pulse-(1|6)h-(\d{10})$/.exec(id);
   if (!m) {
-    const [row] = await sql<{ window_start: Date; window_end: Date }[]>`
-      select window_start, window_end from markets where spec_hash = ${id} or market_pda = ${id} limit 1`;
-    if (row) {
+    const [row] = await sql<{ window_start: Date; window_end: Date; template: string; a: string | null; b: string | null }[]>`
+      select window_start, window_end, template,
+             spec->'universe'->'legs'->0->>'symbol' as a, spec->'universe'->'legs'->1->>'symbol' as b
+      from markets where spec_hash = ${id} or market_pda = ${id} limit 1`;
+    if (row?.template === "duel_return" && row.a && row.b) id = `duel-${DUEL_HOURS}h-${row.a}-${row.b}-${idStamp(row.window_start.getTime())}`;
+    else if (row) {
       const h = Math.round((row.window_end.getTime() - row.window_start.getTime()) / HOUR);
       if (h === 1 || h === 6) m = /^pulse-(1|6)h-(\d{10})$/.exec(`pulse-${h}h-${idStamp(row.window_start.getTime())}`);
     }
   }
   if (m) return memo(`d:${m[0]}`, 5_000, () => pulse(Number(m![1]) as 1 | 6, fromStamp(m![2]!), now, true));
-  const d = /^duel-4h-([A-Z]+)-([A-Z]+)-(\d{10})$/.exec(id);
+  const d = /^duel-4h-([A-Za-z]+)-([A-Za-z]+)-(\d{10})$/.exec(id);
   if (d && ALLOWLIST.some((x) => x.symbol === d[1]) && ALLOWLIST.some((x) => x.symbol === d[2]))
     return memo(`d:${id}`, 5_000, () => duel(d[1]!, d[2]!, fromStamp(d[3]!), now, true));
   return null;

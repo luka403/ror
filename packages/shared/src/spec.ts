@@ -65,20 +65,28 @@ export const cohortSurvivalSpec = z.object({
   aggregate: z.literal("count_survivors"),
 });
 
+/**
+ * M3 duel: does leg A's return beat leg B's over the window? Prices are Phoenix perp **mark-price**
+ * 1-minute candles (final bars only), public history anyone can re-fetch. ret = ln(endTwap / refTwap);
+ * YES iff ret_A − ret_B > line (line = 0). Both TWAPs are means of final 1m mark closes.
+ */
 export const duelReturnSpec = z.object({
   ...common,
   template: z.literal("duel_return"),
   universe: z.object({
-    type: z.literal("pyth_feeds"),
-    legs: z.array(z.object({ symbol: z.string(), feedId: z.string(), twapRef: z.number().positive(), weight: z.number().optional() })).length(2),
+    type: z.literal("phoenix_mark"),
+    source: z.literal("phoenix.trade candles v2, markClose, timeframe 1m, isFinal"),
+    legs: z.array(z.object({ symbol: z.string(), phoenix: z.string(), mint: z.string() })).length(2),
   }),
   metric: z.object({
-    pyth: z.object({ sampleSec: z.number(), maxConfRatio: z.number(), maxInvalidShare: z.number() }),
-    twapEndSec: z.number().positive(),
-    clip: z.number().optional(),
+    ref: z.object({ from: isoTs, to: isoTs }),
+    end: z.object({ from: isoTs, to: isoTs }),
+    /** Minimum share of 1-minute bars present in each TWAP window, else the resolver waits / falls back. */
+    minBarShare: z.number().min(0).max(1),
   }),
   aggregate: z.literal("return_diff"),
 });
+export type DuelReturnSpec = z.infer<typeof duelReturnSpec>;
 
 export const marketSpec = z.discriminatedUnion("template", [countEventsSpec, cohortSurvivalSpec, duelReturnSpec]);
 export type MarketSpec = z.infer<typeof marketSpec>;

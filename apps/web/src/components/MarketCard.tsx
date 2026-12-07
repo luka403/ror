@@ -40,7 +40,7 @@ export function MarketCard({ m }: { m: BoardMarket }) {
         ))}
       </div>
 
-      <div className="mt-auto flex items-center gap-2 pt-4 text-xs text-gray-500">
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-4 text-xs text-gray-500">
         <StatusChip m={m} />
         <span className="text-gray-300">·</span>
         <span>

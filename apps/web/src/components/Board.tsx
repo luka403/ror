@@ -21,7 +21,12 @@ export function Board() {
     <main>
       <Ticker recent={(pulse.data?.recent ?? []).filter((g) => g.quote === "SOL" || g.quote === "USDC")} />
       <div className="mx-auto max-w-6xl space-y-10 px-5 py-8">
-        {board.error && !board.data && <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">Engine API unreachable: {board.error}</p>}
+        {board.error && !board.data && (
+          <p className="rounded-xl bg-amber-50 p-4 text-sm leading-relaxed text-amber-800">
+            The engine is offline, so the board is empty. Markets show up again when the API is back.
+          </p>
+        )}
+        {!board.data && !board.error && <div className="h-[340px] animate-pulse rounded-3xl bg-gray-100" />}
         {featured && <Featured id={featured.id} />}
 
         <section>
@@ -42,7 +47,7 @@ export function Board() {
               <MarketCard key={m.id} m={m} />
             ))}
             {board.data && shown.length === 0 && <div className="text-sm text-gray-500">Nothing here yet.</div>}
-            {!board.data && [0, 1, 2].map((i) => <div key={i} className="h-48 animate-pulse rounded-2xl bg-gray-100" />)}
+            {!board.data && !board.error && [0, 1, 2].map((i) => <div key={i} className="h-48 animate-pulse rounded-2xl bg-gray-100" />)}
           </div>
         </section>
 

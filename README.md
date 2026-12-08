@@ -1,16 +1,36 @@
 # Rug or Run
 
-Prediction markets on the Solana memecoin trenches. A market creates itself, a statistical model sets the line, people trade it on [pm-AMM](https://github.com/sparkfun-labs/pm-amm), and the outcome is a count anyone can re-run from public Solana RPC.
+[![Rug or Run — watch the demo](docs/img/cover.png)](https://www.youtube.com/watch?v=rxY5n5ACdiQ)
 
-Example: "More than 19.5 pump.fun graduations between 12:00 and 13:00 UTC?" It opens every hour, near 50%, because the line is the model's median.
+**Prediction markets on the Solana memecoin trenches.** A market creates itself every hour, a statistical model sets the line, people trade it on [pm-AMM](https://github.com/sparkfun-labs/pm-amm), and the outcome is a count anyone can re-run from public Solana RPC.
 
-**Live app:** the web deploy is in [`docs/submission/DEPLOY.md`](docs/submission/DEPLOY.md). Until that URL is up, run the web locally (below) against the engine on port 8787.
+Example: *"More than 30.5 pump.fun graduations between 19:00 and 20:00 UTC?"* It opens near 50%, because the line is the model's median.
 
-**Demo video:** shot list in [`docs/submission/VIDEO.md`](docs/submission/VIDEO.md). Submission text in [`docs/submission/SUBMISSION.md`](docs/submission/SUBMISSION.md).
+Built for the Solana Foundation **Perps & Prediction Markets** hackathon (1–8 December 2026), Grand track + pm-AMM bounty. Trading is **devnet only**, in test mUSDC. There is no mainnet signing path.
 
-Built for the Solana Foundation **Perps & Prediction Markets** hackathon, 1–8 December 2026. Trading is **devnet only**, in test mUSDC. There is no mainnet signing path.
+**Demo video (1:37):** https://www.youtube.com/watch?v=rxY5n5ACdiQ
 
-## What a judge should click
+**Not hosted.** The video shows the app running locally against devnet; [Run locally](#run-locally) has the setup. The markets themselves are public on pm-AMM devnet, so anyone can inspect them and re-run `pnpm verify` without our server.
+
+## Screenshots
+
+| Board | Hourly market |
+|---|---|
+| ![Board](docs/img/board.png) | ![Market](docs/img/market.png) |
+| **Why this line + track record** | **Duel + Phoenix hedge** |
+| ![Why this line](docs/img/why-line.png) | ![Hedge on Phoenix](docs/img/hedge.png) |
+| **Resolution evidence** | **Duel** |
+| ![Evidence](docs/img/evidence.png) | ![Duel](docs/img/duel.png) |
+
+## How it works in one minute
+
+1. **Created.** The indexer reads every pump.fun migration from one withdraw-authority history on mainnet. Ten minutes before each hour the generator opens a pm-AMM market on devnet and writes the spec hash in the creation memo. Nobody types the question.
+2. **Priced.** The line is a 7-day same-hour baseline times a live regime factor, modelled as a negative binomial and set at the median, so the market opens near 50%. `initial_price_bps` is the model's price.
+3. **Capped.** The pool is never bigger than the cost to rig it: forcing one extra graduation costs a few SOL, and the seed is sized from that.
+4. **Resolved.** After the window the resolver recounts from public RPC, signs only if that matches the index, and posts the evidence hash on-chain. `pnpm verify -- --market <pda>` gives anyone the same number.
+5. **Duels.** FARTCOIN, PUMP, BONK, RAY and JUP pairs settle on the Phoenix mark price. The hedge panel shows that same mark and opens Phoenix.
+
+## What to look at
 
 1. The board. Hourly graduation markets and duels (FARTCOIN, PUMP, BONK, RAY, JUP). Each card is either **On-chain** or **Preview**.
 2. A market. The big percent, why the line was set, the 24-hour track record, and the order ticket. Guest wallet works with zero clicks. **Connect wallet** is Solflare (or any Wallet Standard wallet) on devnet.
@@ -91,4 +111,8 @@ pnpm db:up && pnpm db:migrate # Postgres on localhost:55432
 Keypairs live in `keys/` (gitignored, devnet only). Never put a mainnet key there.
 
 ### RPC
-Mainnet reads use two endpoints: a fast pruned one (`MAINNET_RPC_URL`, default PublicNode, ~1 day of history) and an archive (`MAINNET_ARCHIVE_RPC_URL`, default the public Solana endpoint, slow). Set both to a Helius URL once we have a key.
+Mainnet reads use two endpoints: a fast pruned one (`MAINNET_RPC_URL`, default PublicNode, ~1 day of history) and an archive (`MAINNET_ARCHIVE_RPC_URL`, default the public Solana endpoint, slow). Any provider URL (Helius, Triton, ...) works in both.
+
+## Security
+
+See [`docs/SECURITY.md`](docs/SECURITY.md) for the trust model, what was hardened, and what must change before anything touches mainnet.

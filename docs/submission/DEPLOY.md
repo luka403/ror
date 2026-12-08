@@ -1,5 +1,7 @@
 # Deploy the web on Vercel
 
+> Not used for the hackathon submission. The app was demoed locally. These are notes for a later hosted version.
+
 The web is `apps/web` in a pnpm workspace. The install has to run from the repo root so `@ror/shared` and the lockfile resolve. Trading stays on devnet. Do not set a mainnet RPC.
 
 Claude still owes the engine's public URL. Until that URL is in `NEXT_PUBLIC_API_URL`, the deployed site will call `http://localhost:8787` and the board will show the offline banner.

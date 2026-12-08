@@ -1,6 +1,6 @@
 # Demo video (≤ 3:00)
 
-Record on the live board, devnet, with the engine running. If a window is quiet, use a market that is already on-chain and the track record. Do not show a mainnet wallet.
+Record on the local board (`http://localhost:3300`), devnet, with the engine running. If a window is quiet, use a market that is already on-chain and the track record. Do not show a mainnet wallet.
 
 Target length 2:45. Hard stop at 3:00.
 

@@ -21,27 +21,28 @@ All of it. Indexer, PumpPortal listener, classifier, M1 pricing, spec, resolver,
 ## Links
 
 - Repo: https://github.com/luka403/ror
-- Live web: fill in after the Vercel deploy (`docs/submission/DEPLOY.md`)
-- Demo video: fill in after the recording (`docs/submission/VIDEO.md`)
-- How it works: `/how` on the web app
+- Live web: not hosted for judging. The video shows it running locally against devnet; the README has the local setup.
+- Demo video: https://www.youtube.com/watch?v=rxY5n5ACdiQ (1:37)
+- Cover image: https://github.com/luka403/ror/blob/main/docs/img/cover.png
+- How it works: `/how` on the web app (local)
 
 ## pm-AMM bounty
 
 ### Traction
 
-As of 7 December 2026, 12:45 UTC, `GET /api/stats` (house wallets excluded):
+As of 8 December 2026, 17:55 UTC, `GET /api/stats` (house wallets excluded):
 
 | | |
 |---|---|
-| Markets created | 7 |
+| Markets created | 48 |
 | Live | 6 |
-| Resolved | 1 |
+| Resolved | 42 |
 | Traders | 0 |
 | Trades | 0 |
 | Volume | 0 mUSDC |
 | Fees | 0 mUSDC |
 
-Markets are on pm-AMM devnet. Public trades start when the link is shared. Do not replace these zeros with house flow. Update this table from `/stats` right before submitting.
+Markets are on pm-AMM devnet. The app is not hosted yet, so there is no outside trading; these numbers are the engine's own market lifecycle, and our test wallets are excluded rather than counted as traction.
 
 ### Why pm-AMM
 

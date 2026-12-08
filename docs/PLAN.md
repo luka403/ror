@@ -1,6 +1,6 @@
 # Rug or Run: merged plan (Phase 1 → build)
 
-> Status: **decision draft, 2026-12-02 23:00 Belgrade.** Merges the six Phase 1 answers in `docs/agents/` and re-checks the facts they disagreed on.
+> Status: **decision draft, 2026-12-02 23:00 Belgrade.** Merges six Phase 1 design reviews (internal, not in this repo) and re-checks the facts they disagreed on.
 > Deadline: **Tue Dec 8, 16:00 ET = 22:00 Belgrade = 21:00 UTC.** Judging runs until Dec 15, so the app must stay live until then.
 > Legend: **[V]** = verified on 2026-12-02 (source in §13), **[A#]** = claim from agent # not re-checked, **(est)** = estimate.
 
@@ -281,7 +281,7 @@ Times are Belgrade. "Spike" = throwaway script that proves one integration.
 2. **Mainnet pilot for bounty traction?** Default **no**: real-money memecoin markets are a legal question, and the main track (7–10× the bounty) doesn't need mainnet.
 3. **Keep the name "Rug or Run"?** Default yes, with the "trench analytics you can trade" framing.
 4. **Request keys:** Helius (Telegram @bradyowen), OrbitFlare (Discord ticket), Pyth trial. These need your email/accounts; agents can't do it.
-5. **Update `HACKATHON_BRIEF.md`** with the corrections in §1? Default yes, so build agents don't follow stale facts.
+5. **Update the internal brief** with the corrections in §1? Default yes, so build agents don't follow stale facts.
 
 ---
 
@@ -316,7 +316,7 @@ Read-only checks against mainnet (public RPC) and PumpPortal's free feed, done t
 
 ---
 
-## 12. Corrections to apply to HACKATHON_BRIEF.md
+## 12. Corrections to apply to the internal brief
 
 - §1 submission: "at least one link; pm-AMM jury wants a deployed devnet URL with burner wallets".
 - §2 / §4 / §6: pm-AMM = `sparkfun-labs/pm-amm`, program `GV1F…`, SDK `@pm-amm/sdk@0.2.0`; supports binary + groups; no early resolution, halt or void; 2% fee.
@@ -338,4 +338,4 @@ Read-only checks against mainnet (public RPC) and PumpPortal's free feed, done t
 - Phoenix public API: `perp-api.phoenix.trade/v1/market/{SYMBOL}/mark-price`, `/v1/funding/{SYMBOL}/rates`; guide https://www.quicknode.com/guides/solana-development/3rd-party-integrations/build-a-real-time-perps-dashboard-with-phoenix-api
 - Prices: CoinGecko simple price API, 2026-12-02 21:55 UTC
 - Graduation history context: https://theblock.co/post/409815/pump-fun-token-graduation-rate-jumps-boost-changes-launch-incentives ; https://www.dextools.io/news/pump-fun-graduation-collapse-solana-fees-2026
-- Agent answers with their own source lists: `docs/agents/claude-agent-{1..6}-*.md`
+- The six design reviews kept their own source lists (internal working notes).
